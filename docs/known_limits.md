@@ -99,6 +99,32 @@ NULL. `backup=True` also keeps the original values, with their type, in
 column or a used backup name blocks the change. Text to timestamp counts a
 non-canonical spelling, such as `'2024-01-01'`, as a loss.
 
+## MySQL and SQL Server type and size conversions
+
+MySQL and SQL Server follow the same loss rule as PostgreSQL, SQLite and
+DuckDB. They have no `ALTER ... USING`, so the migration uses these steps:
+
+1. Count the lost values when the plan is made.
+2. With `backup=True`, add `<column>_bck` with the original type and copy the values.
+3. Check that the lost values are still the planned count. A different count stops the migration.
+4. Set the lost values to NULL.
+5. Change the type in place, with the nullability and the default of the column.
+
+- MySQL converts with `CAST` and SQL Server with `TRY_CAST`. Text compares as
+  bytes: case and trailing spaces count.
+- An integer target also checks its range on MySQL.
+- SQL Server has no conversion between date and time, and none between a
+  temporal and a numeric dtype.
+- SQL Server cannot change the type of a column that an index, a foreign key or
+  a CHECK constraint uses. The change is skipped as `alter_column_type`. A
+  longer text column is the exception.
+- Neither dialect stores the backup marker comment. A `<column>_bck` column is
+  kept by `allow_removals` while the table has `<column>`.
+- MySQL commits each DDL statement: the migration is not atomic. The check of
+  step 3 runs before any value changes. A failure in step 4 or 5 is not rolled
+  back. With `backup=True`, `<column>_bck` then has the original values. The plan
+  shows a warning for each such conversion.
+
 ## PostgreSQL SERIAL4 and SERIAL8
 
 `dtype="serial"` continues to mean BIGSERIAL/SERIAL8. The development branch

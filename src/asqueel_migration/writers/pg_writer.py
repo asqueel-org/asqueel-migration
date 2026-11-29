@@ -161,6 +161,8 @@ class PgWriter(BaseWriter):
     TYPE_CONVERSIONS = PG_TYPE_CONVERSIONS
 
     # PostgreSQL supports the full capability vocabulary (see BaseWriter).
+    ALTER_USING = True
+
     CAPABILITIES = frozenset({
         'extensions', 'event_triggers', 'comments', 'serial4',
         'foreign_keys', 'table_constraints', 'fk_deferrable',

@@ -34,6 +34,12 @@ class BaseWriter(ABC):
     #: Size that the dialect gives to a numeric column declared without one.
     DEFAULT_NUMERIC_SIZE: str | None = None
 
+    #: True when the dialect converts a column with ``ALTER ... USING``
+    #: (PostgreSQL, DuckDB). Other dialects with the conversion loss rule
+    #: use the base procedure: check the lost values, set them to NULL, then
+    #: change the type in place (see ``conversion_cast_sql``).
+    ALTER_USING = False
+
     # Capability flags declared by each dialect writer. Representation
     # capabilities gate what the migrator keeps in the ORM structure before
     # the diff (an attribute the dialect cannot store never appears on the
@@ -332,6 +338,33 @@ class BaseWriter(ABC):
         rule do not implement it.
         """
         raise SqlMigrationError(f'{type(self).__name__} does not implement count_check_sql')
+
+    def conversion_cast_sql(self, expression, dtype, size=None):
+        """Return ``expression`` converted to the type of ``dtype`` and ``size``.
+
+        Base procedure of the conversion loss rule. A value that does not
+        convert gives NULL or a different value, never an error.
+        """
+        raise SqlMigrationError(f'{type(self).__name__} does not implement conversion_cast_sql')
+
+    def exact_conversion_sql(self, column, converted, old_dtype, old_size, new_dtype, new_size):
+        """Return a condition that is true when the conversion of ``column`` loses nothing.
+
+        The inverse conversion of ``converted`` must give the original value.
+        A NULL value is exact. The condition is never NULL.
+        """
+        raise SqlMigrationError(f'{type(self).__name__} does not implement exact_conversion_sql')
+
+    def set_lost_values_null_sql(self, full_table, column, exact):
+        """Return the statements that set the lost values of ``column`` to NULL."""
+        return [f'UPDATE {full_table} SET {column} = NULL WHERE NOT ({exact})']
+
+    def change_column_type_sql(self, column_name, dtype, size=None, notnull=False, default=None):
+        """Return the ALTER TABLE fragment that changes the type of a column in place.
+
+        The fragment keeps the nullability and the default of the column.
+        """
+        raise SqlMigrationError(f'{type(self).__name__} does not implement change_column_type_sql')
 
     @abstractmethod
     def comment_on_column_sql(self, schema_name, table_name, column_name,

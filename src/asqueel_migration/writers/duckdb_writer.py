@@ -76,6 +76,8 @@ class DuckdbWriter(BaseWriter):
         for old in CONVERTIBLE for new in CONVERTIBLE if old != new
     }
 
+    ALTER_USING = True
+
     CAPABILITIES = frozenset({
         'foreign_keys', 'inline_foreign_keys', 'unique_constraints', 'comments',
         'alter_column_type', 'conversion_loss_rule', 'serial_sequence',

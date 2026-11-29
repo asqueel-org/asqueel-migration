@@ -101,10 +101,12 @@ foreign key references the table: DuckDB refuses these changes.
 | Comments, extensions, event triggers, extended entities | — / — / — / — | — / — / — / — |
 
 Both dialects reject requested FK deferral and unsupported index options. SQL
-Server supports filtered indexes; MySQL does not. A dtype change on a populated
-column, and a size reduction on a populated column, are recorded as skipped
-`alter_column_type` changes: they need an explicit migration. An empty column
-is dropped and added again with the new dtype. The readers also map types that
+Server supports filtered indexes; MySQL does not. A dtype change and a size
+reduction follow the conversion loss rule, as on PostgreSQL: see
+[MySQL and SQL Server type and size conversions](known_limits.md). A pair
+without a conversion, such as `I` to `D` on SQL Server, is dropped and added
+again when the column is empty, and skipped as `alter_column_type` when it is
+populated. The readers also map types that
 other tools create: MySQL `smallint`, `mediumint`, `tinytext`, `binary`,
 `varbinary`, `tinyblob`, `mediumblob`; SQL Server `varchar`, `char`,
 `smallint`, `tinyint`, `real`, `datetime`, `smalldatetime`, `binary`, `image`.
