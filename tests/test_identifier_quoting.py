@@ -187,5 +187,5 @@ def test_quoted_type_conversion_and_backup_verification(quoted_database):
     migration.applyChanges()
     report = migration.verifyConversionBackups()
     assert report['schema"quoted.table"quoted.label"quoted']['lost_values'] == 1
-    assert report['schema"quoted.table"quoted.label"quoted']['backup_column'] == 'label"quoted__T'
+    assert report['schema"quoted.table"quoted.label"quoted']['backup_column'] == 'label"quoted_bck'
     assert prepare(db, structure).getChanges() == ''

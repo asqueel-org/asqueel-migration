@@ -136,12 +136,15 @@ A plan contains:
 | `skipped_changes` | Structured omissions: `capability`, `context`, `warning` (unreleased after 0.2.1) |
 | `empty` | No SQL is planned and no generated expression changed; check `skipped` as well |
 
-Both functions accept the `SqlMigrator` options `force` (convert a filled
-column even if values become NULL), `backup` (keep the old values in a backup
-column; implies `force`) and `ignore_constraint_name` (default `True`). Pass
-the same options to `apply_migration` as to the reviewed plan. Its result adds
-`backups`, the report of `verifyConversionBackups()`: one entry per backup
-column kept because values were lost or the check failed.
+Both functions accept the `SqlMigrator` options `force`, `backup` and
+`ignore_constraint_name` (default `True`). A conversion without lost values runs
+in every mode. A value is lost when the inverse conversion does not give back the
+original value: `'0042'` to integer and `42.50` to integer both lose a value.
+Lost values block the plan by default. `force` sets each lost value to NULL.
+`backup` implies `force` and also keeps the original values, with their type, in
+`<column>_bck`. The backup column exists only when a value is lost. Pass the same
+options to `apply_migration` as to the reviewed plan. Its result adds `backups`,
+the report of `verifyConversionBackups()`: one entry per backup column created.
 
 `database_for(implementation, connection_params, application_schemas=...)`
 returns the facade of a GenroPy implementation name (`postgres`, `postgres3`,

@@ -76,8 +76,10 @@ Configuration parameters
   flag enables the implemented removal handler, ``DROP COLUMN``; other
   removal handlers preserve database-only entities.
 
-- **force** (default False): forces type conversions even on non-empty
-  columns. Incompatible values become NULL.
+- **force** (default False): accepts type conversions that lose values.
+  A value is lost when the inverse conversion does not give back the
+  original value. Each lost value becomes NULL. PostgreSQL applies
+  this rule; other dialects refuse type changes on populated columns.
 
 - **backup** (default False, implies force): before a type conversion,
   creates a backup column with the original data. Allows verifying
@@ -213,6 +215,8 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
         'removed' events are skipped if ``removeDisabled`` is True.
         Entities in read-only schemas are ignored.
         """
+        self._planned_backups = {}
+        self._applied_backups = {}
         self.prepareStructures()
         self.commands = nested_defaultdict()
         self.sql_commands = {}

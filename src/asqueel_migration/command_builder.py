@@ -51,9 +51,13 @@ Conversions follow this logic:
 2. **Supported conversion** (present in ``adapter.TYPE_CONVERSIONS``):
    - ``None`` or ``True``: simple conversion with ALTER TYPE
    - ``str``: complex conversion with USING clause
-     - Without ``--force``: raises exception if column is not empty
-     - With ``--force``: converts (incompatible values -> NULL)
-     - With ``--backup``: creates backup column before conversion
+   Planning counts the lost values. A value is lost when the inverse
+   conversion does not give back the original value.
+     - No lost value: the conversion runs in all modes
+     - Lost values, default mode: the change is skipped and blocks apply
+     - Lost values, ``--force``: each lost value becomes NULL
+     - Lost values, ``--backup``: as ``--force``; ``<column>_bck`` keeps
+       the original values with the original type
 
 3. **Unsupported conversion**:
    - If column is empty: DROP + ADD (rebuild)
@@ -80,6 +84,9 @@ import re
 
 from .exceptions import SqlMigrationError
 from .structures import hashed_name
+
+# Marks a PostgreSQL backup column; automatic column removal keeps it.
+BACKUP_COMMENT = 'asqueel:conversion-backup'
 
 
 class CommandBuilderMixin:
@@ -449,10 +456,9 @@ class CommandBuilderMixin:
            (bytea -> text uses encode(col, 'hex'))
         2. Conversion in TYPE_CONVERSIONS:
            - None/True: simple ALTER TYPE
-           - str (USING expression):
-             - without --force: exception if column not empty
-             - with --force: forced conversion (incompatible -> NULL)
-             - with --backup: creates backup column, then converts
+           - str (USING expression)
+           - lost values: skipped by default; NULL with --force;
+             NULL plus <column>_bck with --backup
         3. Unsupported conversion:
            - empty column: DROP + ADD (complete rebuild)
            - non-empty column: exception
@@ -483,7 +489,12 @@ class CommandBuilderMixin:
         column_name = item['entity_name']
 
         if changed_attribute == 'size' and not item.get('_rebuilt'):
-            self._handle_size_change(item, columns_dict, column_name)
+            # A dtype change writes the new size too and can block the conversion.
+            before = self.sqlStructure['root']['schemas'][item['schema_name']]['tables'][
+                item['table_name']]['columns'][column_name]['attributes']['dtype']
+            after = item['attributes']['dtype']
+            if before == after or (before, after) in getattr(self.db.adapter, 'TYPE_COMPATIBILITY', ()):
+                self._handle_size_change(item, columns_dict, column_name)
 
         elif changed_attribute == 'dtype':
             self._handle_dtype_change(
@@ -699,10 +710,18 @@ class CommandBuilderMixin:
                                column_name, oldvalue, newvalue):
         """Apply a type conversion supported by TYPE_CONVERSIONS.
 
-        Handles three modes:
-        - Simple conversion (None/True): direct ALTER TYPE
-        - Conversion with USING (str): with force/backup control
-        - With --backup: creates backup column + pre_commands
+        Planning counts the lost values. A value is lost when the inverse
+        conversion does not give back the original value. Without lost
+        values the conversion runs in all modes. With lost values:
+
+        - default mode: the change is skipped as
+          ``lossless_column_conversion`` and apply refuses the plan;
+        - ``--force``: each lost value becomes NULL;
+        - ``--backup``: as ``--force``, and ``<column>_bck`` keeps the
+          original values with the original type.
+
+        A NOT NULL column or a used backup name blocks a lossy conversion.
+        Before commit, a check compares the lost values with the planned count.
 
         Args:
             item: Column dictionary.
@@ -712,80 +731,87 @@ class CommandBuilderMixin:
             oldvalue: Previous dtype.
             newvalue: New dtype.
         """
-        conversion_def = self.db.adapter.TYPE_CONVERSIONS[(oldvalue, newvalue)]
-        new_sql_type = self.db.adapter.columnSqlType(
+        adapter = self.db.adapter
+        conversion_def = adapter.TYPE_CONVERSIONS[(oldvalue, newvalue)]
+        schema_name = item['schema_name']
+        table_name = item['table_name']
+        full_table = f'{adapter.adaptSqlName(schema_name)}.{adapter.adaptSqlName(table_name)}'
+        column = adapter.adaptSqlName(column_name)
+        new_sql_type = adapter.columnSqlType(
             dtype=item['attributes']['dtype'],
             size=item['attributes'].get('size')
         )
+        actual_table = self.sqlStructure['root']['schemas'][schema_name]['tables'][table_name]
+        actual = actual_table['columns'][column_name]['attributes']
+        old_sql_type = adapter.columnSqlType(dtype=actual['dtype'], size=actual.get('size'))
+        if isinstance(conversion_def, str):
+            converted = conversion_def.format(column_name=column)
+        else:
+            converted = f'{column}::{new_sql_type}'
+        exact = f'({converted})::{old_sql_type} IS NOT DISTINCT FROM {column}'
 
-        # Simple conversion (None or True): direct ALTER TYPE
-        if conversion_def in (None, True):
-            columns_dict[column_name]['command'] = (
-                self.db.adapter.struct_alter_column_sql(
-                    column_name=column_name,
-                    new_sql_type=new_sql_type,
-                    schema_name=item['schema_name'],
-                    table_name=item['table_name']
-                )
-            )
+        row = self.db.execute(
+            f'SELECT count(*) FILTER (WHERE NOT ({exact})), '
+            f'count(*) FILTER (WHERE {column} IS NULL) FROM {full_table}'
+        ).fetchone()
+        # End the read transaction before the DDL runs on another connection.
+        self.db.commit()
+        lost, nulls = row
+
+        if not lost:
+            if isinstance(conversion_def, str):
+                columns_dict[column_name]['command'] = adapter.struct_alter_column_with_conversion_sql(
+                    column_name=column_name, new_sql_type=new_sql_type,
+                    conversion_expression=converted,
+                    schema_name=schema_name, table_name=table_name)
+            else:
+                columns_dict[column_name]['command'] = adapter.struct_alter_column_sql(
+                    column_name=column_name, new_sql_type=new_sql_type,
+                    schema_name=schema_name, table_name=table_name)
             return
 
-        # Complex conversion with USING clause
-        if isinstance(conversion_def, str):
-            schema_name = item['schema_name']
-            table_name = item['table_name']
-            full_table = f'{self.db.adapter.adaptSqlName(schema_name)}.{self.db.adapter.adaptSqlName(table_name)}'
-            conversion_expression = conversion_def.format(
-                column_name=self.db.adapter.adaptSqlName(column_name)
-            )
+        context = f'{schema_name}.{table_name} ({column_name})'
+        backup_column_name = f'{column_name}_bck'
+        desired_columns = self.ormStructure['root']['schemas'][schema_name]['tables'][table_name]['columns']
+        used_names = {name.lower() for name in (*actual_table['columns'], *desired_columns)}
+        if actual.get('notnull') or item['attributes'].get('notnull'):
+            problem = f'{column_name}: NOT NULL prevents replacing incompatible values'
+        elif not self.force:
+            problem = 'conversion would lose values'
+        elif self.backup and backup_column_name.lower() in used_names:
+            problem = f'{column_name}: backup column name already in use'
+        else:
+            problem = None
+        if problem:
+            self.record_skipped('lossless_column_conversion', f'{context}: {problem}')
+            return
 
-            # Without --force: exception if column is not empty
-            if not self.force and not self.is_empty_column(item):
-                raise SqlMigrationError(
-                    f'Incompatible type conversion {oldvalue}\u2192{newvalue} '
-                    f'on non-empty column {table_name}.{column_name}. '
-                    f'Use --force to convert (non-matching values become NULL) '
-                    f'or --backup to create backup columns first.'
-                )
-
-            # With --backup: create backup column before conversion
-            if self.backup:
-                backup_column_name = f'{column_name}__{oldvalue}'
-
-                # Register backup info for post-migration verification
-                if not hasattr(self, '_conversion_backups'):
-                    self._conversion_backups = []
-                self._conversion_backups.append({
-                    'schema': schema_name,
-                    'table': table_name,
-                    'column': column_name,
-                    'backup_column': backup_column_name,
-                    'old_dtype': oldvalue,
-                    'new_dtype': newvalue
-                })
-
-                # Pre-commands: create backup column + copy data
-                if 'pre_commands' not in table_dict:
-                    table_dict['pre_commands'] = []
-                table_dict['pre_commands'].append(
-                    f'ALTER TABLE {full_table} ADD COLUMN '
-                    f'{self.db.adapter.adaptSqlName(backup_column_name)} text'
-                )
-                table_dict['pre_commands'].append(
-                    f'UPDATE {full_table} SET '
-                    f'{self.db.adapter.adaptSqlName(backup_column_name)} = {self.db.adapter.adaptSqlName(column_name)}::text'
-                )
-
-            # Conversion command (with --force or --backup)
-            columns_dict[column_name]['command'] = (
-                self.db.adapter.struct_alter_column_with_conversion_sql(
-                    column_name=column_name,
-                    new_sql_type=new_sql_type,
-                    conversion_expression=conversion_expression,
-                    schema_name=schema_name,
-                    table_name=table_name
-                )
-            )
+        if self.backup:
+            backup = adapter.adaptSqlName(backup_column_name)
+            table_dict.setdefault('pre_commands', []).extend([
+                f'ALTER TABLE {full_table} ADD COLUMN {backup} {old_sql_type}',
+                f'UPDATE {full_table} SET {backup} = {column}',
+                f"COMMENT ON COLUMN {full_table}.{backup} IS '{BACKUP_COMMENT}'",
+            ])
+            check = f'SELECT count(*) FROM {full_table} WHERE {backup} IS NOT NULL AND {column} IS NULL'
+            expected = lost
+            self._planned_backups[f'{schema_name}.{table_name}.{column_name}'] = {
+                'conversion': f'{oldvalue} -> {newvalue}',
+                'lost_values': lost, 'backup_column': backup_column_name,
+                'message': f'{lost} value(s) preserved in {backup_column_name}',
+            }
+        else:
+            check = f'SELECT count(*) FROM {full_table} WHERE {column} IS NULL'
+            expected = lost + nulls
+        message = f'lost value count changed for {context}'.replace("'", "''")
+        self.add_post_command(
+            schema_name, table_name,
+            f"DO $asq$ BEGIN IF ({check}) <> {expected} THEN RAISE EXCEPTION '{message}'; "
+            f"END IF; END $asq$")
+        columns_dict[column_name]['command'] = adapter.struct_alter_column_with_conversion_sql(
+            column_name=column_name, new_sql_type=new_sql_type,
+            conversion_expression=f'CASE WHEN {exact} THEN {converted} END',
+            schema_name=schema_name, table_name=table_name)
 
     def changed_index(self, item=None, changed_attribute=None,
                       oldvalue=None, newvalue=None, **kwargs):
@@ -956,6 +982,9 @@ class CommandBuilderMixin:
         Args:
             item: Column dictionary to remove.
         """
+        if (item['entity_name'].endswith('_bck')
+                and item['attributes'].get('comment') == BACKUP_COMMENT):
+            return
         table_dict = self.schema_tables(item['schema_name'])[item['table_name']]
         entity_name = item['entity_name']
         table_dict['columns'][entity_name]['command'] = f'DROP COLUMN {self.db.adapter.adaptSqlName(entity_name)}'
