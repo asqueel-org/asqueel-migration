@@ -229,3 +229,37 @@ def test_sqlite_backup_rolls_back_if_loss_count_changes(sqlite_database):
     assert plan_migration(db, model('T'))['empty']
     assert [c[1] for c in db.execute('PRAGMA alfa.table_xinfo(event)')] == ['id', 'happened']
     assert db.execute('SELECT happened FROM alfa.event ORDER BY id').fetchall() == [('001',), ('002',)]
+
+
+def test_sqlite_lossy_conversion_blocks_without_force_or_backup(sqlite_database):
+    db = sqlite_database
+    migrate(db, model('T'))
+    db.adapter.execute("INSERT INTO alfa.event(id,happened) VALUES (1,'0042'), (2,'42')")
+    plan = plan_migration(db, model('I'))
+    assert [change['capability'] for change in plan['skipped_changes']] == ['lossless_column_conversion']
+    assert 'conversion would lose values' in plan['skipped'][0]
+
+
+def test_sqlite_force_sets_lost_values_to_null_without_backup(sqlite_database):
+    db = sqlite_database
+    migrate(db, model('T'))
+    db.adapter.execute("INSERT INTO alfa.event(id,happened) VALUES (1,'0042'), (2,'42'), (3,NULL)")
+    result = migrate(db, model('I'), force=True)
+    assert result['verified'] and not result['backups']
+    assert [c[1] for c in db.execute('PRAGMA alfa.table_xinfo(event)')] == ['id', 'happened']
+    assert db.execute('SELECT happened, typeof(happened) FROM alfa.event ORDER BY id').fetchall() == [
+        (None, 'null'), (42, 'integer'), (None, 'null')]
+
+
+def test_sqlite_force_blocks_lost_values_on_not_null_column(sqlite_database):
+    db = sqlite_database
+    migrate(db, model('T'))
+    db.adapter.execute("INSERT INTO alfa.event(id,happened) VALUES (1,'0042')")
+    db.adapter.execute('ALTER TABLE alfa.event RENAME TO event_old')
+    db.adapter.execute('CREATE TABLE alfa.event (id integer PRIMARY KEY, happened text NOT NULL)')
+    db.adapter.execute('INSERT INTO alfa.event SELECT * FROM alfa.event_old')
+    db.adapter.execute('DROP TABLE alfa.event_old')
+    desired = model('I')
+    desired['root']['schemas']['alfa']['tables']['event']['columns']['happened']['attributes']['notnull'] = True
+    plan = plan_migration(db, desired, force=True)
+    assert any('NOT NULL prevents replacing incompatible values' in warning for warning in plan['skipped'])

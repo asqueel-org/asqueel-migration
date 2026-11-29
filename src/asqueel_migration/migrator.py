@@ -76,11 +76,13 @@ Configuration parameters
   flag enables the implemented removal handler, ``DROP COLUMN``; other
   removal handlers preserve database-only entities.
 
-- **force** (default False): forces type conversions even on non-empty
-  columns. Incompatible values become NULL.
+- **force** (default False): accepts type conversions that lose values.
+  A value is lost when the inverse conversion does not give back the
+  original value. Each lost value becomes NULL. On SQLite this applies
+  now; PostgreSQL keeps its legacy rule until it is aligned.
 
-- **backup** (default False, implies force): before a type conversion,
-  creates a backup column with the original data. Allows verifying
+- **backup** (default False, implies force): keeps the original values of
+  a column with lost values in a backup column. Allows verifying
   the conversion and recovering lost data.
 
 Usage
@@ -239,8 +241,9 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
                         continue
                     desired = self.ormStructure['root']['schemas'][schema]['tables'][table]['columns']
                     statements, losses, problem = conversion_plan(
-                        self.db, schema, table, list(changes.values()), desired, backup=self.backup)
-                    for column, count in losses.items():
+                        self.db, schema, table, list(changes.values()), desired,
+                        force=self.force, backup=self.backup)
+                    for column, count in (losses.items() if self.backup else ()):
                         old = self.sqlStructure['root']['schemas'][schema]['tables'][table]['columns'][column]
                         self._planned_sqlite_backups[f'{schema}.{table}.{column}'] = {
                             'conversion': f"{old['attributes']['dtype']} -> {desired[column]['attributes']['dtype']}",

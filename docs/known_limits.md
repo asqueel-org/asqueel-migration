@@ -39,11 +39,13 @@ Planning checks each stored value. Applying rebuilds the table under a write
 lock and verifies the stored copy, row identities and foreign keys before
 commit. A failure rolls back the whole DDL unit. For example, converting
 `'0042'` to INTEGER would discard its spelling and blocks the plan by default.
-Pass `backup=True` to both plan and apply to keep every original value in
-`<column>_bck` when at least one row fails. Only incompatible values become
-NULL. A NOT NULL destination or a backup name collision blocks the operation.
+A value is lost when the inverse conversion does not give back the original value.
+Pass `force=True` to both plan and apply to accept the loss: each lost value
+becomes NULL. Pass `backup=True` to also keep every original value in
+`<column>_bck` when at least one row fails. A lost value is never rounded.
+A NOT NULL destination or a backup name collision blocks the operation.
 The backup keeps its original SQLite type and remains protected from automatic
-column removal. `force=True` alone still requires lossless conversion. Temporary storage scales with table size. Tables without
+column removal. Temporary storage scales with table size. Tables without
 an accessible rowid, generated columns, SQL comments in the definition and
 temporary triggers on the table require an explicit migration.
 
