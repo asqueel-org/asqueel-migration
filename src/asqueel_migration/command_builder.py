@@ -1016,14 +1016,71 @@ class CommandBuilderMixin:
     # -------------------------------------------------------------------
     # REMOVED handlers: entity removal
     # -------------------------------------------------------------------
-    # Most removals are disabled for safety.
-    # Only removed_column actually generates SQL.
-    # The removeDisabled flag in the migrator further controls
-    # whether removed handlers are called.
+    # Removal handlers run only when ``removeDisabled`` is False
+    # (``allow_removals``). Tables, columns, indexes and foreign keys are
+    # removed; constraints, extensions and event triggers are not.
+    # Order of the removal statements:
+    #   1. foreign keys (``removals['relations']``), before everything else;
+    #   2. columns and indexes, with the table commands;
+    #   3. tables (``removals['table_commands']``), last.
+
+    def removals(self):
+        """Return the removal commands of the database."""
+        return self.commands['db']['removals']
 
     def removed_table(self, item=None, **kwargs):
-        """Handler for removed tables. No-op for safety."""
-        pass
+        """Queue a removed table; ``plan_table_removals`` orders the DROP TABLE commands."""
+        self.removals().setdefault('tables', {})[(item['schema_name'], item['table_name'])] = item
+
+    def plan_table_removals(self):
+        """Order the DROP TABLE commands of the removed tables.
+
+        A table is dropped after every removed table that references it.
+        When the dialect cannot drop a foreign key, a removed table that a
+        kept table references is skipped as ``drop_constraint``.
+        """
+        removals = self.removals()
+        pending = dict(removals.get('tables', {}))
+        if not pending:
+            return
+        adapter = self.db.adapter
+        if 'drop_constraint' not in adapter.capabilities:
+            schemas = self.sqlStructure['root']['schemas']
+            for schema_name, schema in schemas.items():
+                for table_name, table in schema.get('tables', {}).items():
+                    if (schema_name, table_name) in pending:
+                        continue
+                    for relation in table.get('relations', {}).values():
+                        target = (relation['attributes']['related_schema'],
+                                  relation['attributes']['related_table'])
+                        if target in pending:
+                            del pending[target]
+                            self.record_skipped(
+                                'drop_constraint',
+                                f'table removal {target[0]}.{target[1]}: '
+                                f'a foreign key of {schema_name}.{table_name} references it')
+        commands = removals.setdefault('table_commands', [])
+        while pending:
+            referenced = {(relation['attributes']['related_schema'], relation['attributes']['related_table'])
+                          for key, item in pending.items()
+                          for relation in item.get('relations', {}).values()
+                          if (relation['attributes']['related_schema'],
+                              relation['attributes']['related_table']) != key}
+            ready = [key for key in pending if key not in referenced]
+            if not ready:
+                # Removed tables that reference each other: drop their foreign keys first.
+                if 'drop_constraint' in adapter.capabilities:
+                    for item in pending.values():
+                        for relation in item.get('relations', {}).values():
+                            self.removed_relation(item=relation)
+                ready = list(pending)
+            for key in ready:
+                item = pending.pop(key)
+                commands.append(f'DROP TABLE {self.tableSqlName(item)};')
+                for column in item['columns'].values():
+                    if self.serial_sequence(column):
+                        commands.append(adapter.writer.drop_serial_sequence_sql(
+                            item['schema_name'], item['table_name'], column['entity_name']) + ';')
 
     def removed_column(self, item=None, **kwargs):
         """Generate the DROP COLUMN command for a removed column.
@@ -1048,12 +1105,32 @@ class CommandBuilderMixin:
                     item['schema_name'], item['table_name'], entity_name))
 
     def removed_index(self, item=None, **kwargs):
-        """Handler for removed indexes. No-op for safety."""
-        pass
+        """Generate the DROP INDEX command for a removed index.
+
+        An index that belongs to a constraint is removed with the constraint.
+        """
+        if item['attributes'].get('constraint_type'):
+            return
+        name = item['attributes'].get('index_name') or item['entity_name']
+        table_dict = self.schema_tables(item['schema_name'])[item['table_name']]
+        table_dict['indexes'][item['entity_name']]['command'] = self.db.adapter.struct_drop_index_sql(
+            item['schema_name'], item['table_name'], name)
 
     def removed_relation(self, item=None, **kwargs):
-        """Handler for removed relations. No-op for safety."""
-        pass
+        """Generate the DROP of a removed foreign key, or skip it as ``drop_constraint``."""
+        context = f"foreign key removal on {item['schema_name']}.{item['table_name']} ({item['entity_name']})"
+        if self.unsupported('drop_constraint', context):
+            return
+        adapter = self.db.adapter
+        schema_name, table_name = item['schema_name'], item['table_name']
+        constraint_name = item['attributes'].get('constraint_name') or item['entity_name']
+        drop_sql = adapter.struct_drop_constraint_sql(
+            constraint_name=constraint_name, schema_name=schema_name, table_name=table_name)
+        commands = self.removals().setdefault('relations', [])
+        commands.append(f'ALTER TABLE {self.tableSqlName(item)}\n {drop_sql};')
+        index_name = adapter.foreign_key_index(schema_name, table_name, constraint_name)
+        if index_name:
+            commands.append(adapter.struct_drop_index_sql(schema_name, table_name, index_name))
 
     def removed_constraint(self, item=None, **kwargs):
         """Handler for removed constraints. No-op for safety."""

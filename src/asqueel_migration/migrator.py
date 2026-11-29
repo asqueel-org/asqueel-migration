@@ -232,6 +232,7 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
                 self, f'{evt}_{kw["entity"]}', self.missing_handler_cb
             )
             handler(**kw)
+        self.plan_table_removals()
 
         # Collect every changed column before rebuilding a table once.
         if 'lossless_column_conversion' in self.db.adapter.capabilities:
