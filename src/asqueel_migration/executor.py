@@ -60,7 +60,7 @@ by comparing the converted column with the backup:
 """
 
 from ._sql import quote_identifier
-from .exceptions import MigrationExecutionError
+from .exceptions import MigrationExecutionError, SqlMigrationError
 
 
 class ExecutorMixin:
@@ -240,6 +240,9 @@ class ExecutorMixin:
         """
         self.getChanges()
 
+        for change in getattr(self, 'skipped', ()):
+            if change['capability'] == 'lossless_column_conversion':
+                raise SqlMigrationError(change['warning'])
         adapter = self.db.adapter
         # Third-party/legacy adapters without the capability flag remain
         # compatible and take the conservative best-effort path.
@@ -274,6 +277,7 @@ class ExecutorMixin:
             try:
                 adapter.execute(ddl_commands, autoCommit=not atomic)
                 result['phases_applied'].append('ddl')
+                self._sqlite_backups = getattr(self, '_planned_sqlite_backups', {})
             except Exception as error:
                 database_created = 'database_creation' in result['phases_applied']
                 raise MigrationExecutionError(
@@ -305,6 +309,9 @@ class ExecutorMixin:
             ``backup_column``, ``conversion``, ``message``.
             Empty dictionary if no loss or no backups.
         """
+        # SQLite verifies each stored backup and the exact loss count before commit.
+        if getattr(self, '_sqlite_backups', None):
+            return dict(self._sqlite_backups)
         if not hasattr(self, '_conversion_backups') or not self._conversion_backups:
             return {}
 

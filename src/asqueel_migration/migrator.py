@@ -113,6 +113,7 @@ from .command_builder import CommandBuilderMixin
 from .diff_engine import DiffMixin
 from .exceptions import NonExistingDbException, SqlMigrationError
 from .executor import ExecutorMixin
+from .sqlite_conversion import conversion_plan
 from .structures import nested_defaultdict, unique_index_column
 
 
@@ -213,6 +214,8 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
         'removed' events are skipped if ``removeDisabled`` is True.
         Entities in read-only schemas are ignored.
         """
+        self._planned_sqlite_backups = {}
+        self._sqlite_backups = {}
         self.prepareStructures()
         self.commands = nested_defaultdict()
         self.sql_commands = {}
@@ -226,6 +229,29 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
                 self, f'{evt}_{kw["entity"]}', self.missing_handler_cb
             )
             handler(**kw)
+
+        # Collect every changed column before rebuilding a table once.
+        if 'lossless_column_conversion' in self.db.adapter.capabilities:
+            for schema, entry in self.commands.get('db', {}).get('schemas', {}).items():
+                for table, commands in entry.get('tables', {}).items():
+                    changes = commands.get('sqlite_conversions')
+                    if not changes:
+                        continue
+                    desired = self.ormStructure['root']['schemas'][schema]['tables'][table]['columns']
+                    statements, losses, problem = conversion_plan(
+                        self.db, schema, table, list(changes.values()), desired, backup=self.backup)
+                    for column, count in losses.items():
+                        old = self.sqlStructure['root']['schemas'][schema]['tables'][table]['columns'][column]
+                        self._planned_sqlite_backups[f'{schema}.{table}.{column}'] = {
+                            'conversion': f"{old['attributes']['dtype']} -> {desired[column]['attributes']['dtype']}",
+                            'lost_values': count, 'backup_column': f'{column}_bck',
+                            'message': f'{count} value(s) preserved in {column}_bck',
+                        }
+                    if problem:
+                        self.record_skipped('lossless_column_conversion',
+                                            f"{schema}.{table} ({', '.join(changes)}): {problem}")
+                    else:
+                        commands.setdefault('pre_commands', [])[:0] = statements
 
     def prepareStructures(self):
         """Prepare the desired working copy and read the database structure.
