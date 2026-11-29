@@ -497,8 +497,13 @@ class CommandBuilderMixin:
                 if 'conversion_loss_rule' in self.db.adapter.capabilities:
                     # A shorter length or a smaller scale can lose values too.
                     self._apply_type_conversion(item, table_dict, columns_dict, column_name, before, after)
-                else:
+                elif self._size_widens(oldvalue, newvalue) or self.is_empty_column(item):
                     self._handle_size_change(item, columns_dict, column_name)
+                else:
+                    self.record_skipped(
+                        'alter_column_type',
+                        f"{item['schema_name']}.{item['table_name']}.{column_name}: "
+                        f'size {oldvalue} -> {newvalue} on a populated column needs an explicit migration')
 
         elif changed_attribute == 'dtype':
             self._handle_dtype_change(
@@ -592,6 +597,29 @@ class CommandBuilderMixin:
             else:
                 sql = self.db.adapter.struct_drop_index_sql(schema, table, name)
                 table_dict['indexes'][f'drop_{name}'] = {'command': sql}
+
+    @staticmethod
+    def _size_widens(oldsize, newsize):
+        """Return True if every value of the old size fits the new size.
+
+        Sizes are ``n`` or ``min:max`` (length) and ``precision,scale``
+        (numeric). No size means no limit.
+        """
+        def limits(size):
+            if size in (None, ''):
+                return None
+            text = str(size)
+            if ',' in text:
+                precision, scale = (int(part) for part in text.split(','))
+                return (precision - scale, scale)
+            return (int(text.split(':')[-1]),)
+
+        before, after = limits(oldsize), limits(newsize)
+        if after is None:
+            return True
+        if before is None or len(before) != len(after):
+            return False
+        return all(new >= old for old, new in zip(before, after, strict=True))
 
     def _handle_size_change(self, item, columns_dict, column_name):
         """Handle column size change.
@@ -704,11 +732,10 @@ class CommandBuilderMixin:
                 self.added_column(item)
                 item['_rebuilt'] = True
             else:
-                raise SqlMigrationError(
-                    f'Incompatible data type change in a non-empty column. '
-                    f'Column {item["table_name"]}.{item["column_name"]} '
-                    f'{oldvalue} {newvalue}'
-                )
+                self.record_skipped(
+                    'alter_column_type',
+                    f"{item['schema_name']}.{item['table_name']}.{item['entity_name']}: "
+                    f'{oldvalue} -> {newvalue} on a populated column needs an explicit migration')
 
     def _apply_type_conversion(self, item, table_dict, columns_dict,
                                column_name, oldvalue, newvalue):

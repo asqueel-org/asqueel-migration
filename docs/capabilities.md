@@ -75,8 +75,13 @@ rewriting a legacy column. Use dtype `I` for SQLite integer primary keys.
 | Comments, extensions, event triggers, extended entities | — / — / — / — | — / — / — / — |
 
 Both dialects reject requested FK deferral and unsupported index options. SQL
-Server supports filtered indexes; MySQL does not. Type conversions have no
-PostgreSQL-style conversion expressions and may require a destructive fallback.
+Server supports filtered indexes; MySQL does not. A dtype change on a populated
+column, and a size reduction on a populated column, are recorded as skipped
+`alter_column_type` changes: they need an explicit migration. An empty column
+is dropped and added again with the new dtype. The readers also map types that
+other tools create: MySQL `smallint`, `mediumint`, `tinytext`, `binary`,
+`varbinary`, `tinyblob`, `mediumblob`; SQL Server `varchar`, `char`,
+`smallint`, `tinyint`, `real`, `datetime`, `smalldatetime`, `binary`, `image`.
 The CI integration suites exercise both backends; they are not SQLite substitutes.
 
 ## Interpreting a plan

@@ -232,3 +232,44 @@ class TestMysqlMigration:
             "AND COLUMN_NAME='title'"
         )
         assert length[0][0] == 250
+
+    def _declare_external_table(self):
+        ext = self.src.package('alfa').table('ext', pkey='id')
+        ext.column('id', dtype='serial')
+        ext.column('small', dtype='I')
+        ext.column('medium', dtype='I')
+        ext.column('flag', dtype='B')
+        ext.column('price', dtype='N', size='10,2')
+        ext.column('name', size=':50')
+        ext.column('code', dtype='C', size='3')
+        ext.column('note', dtype='T')
+        ext.column('bin', dtype='O')
+        ext.column('day', dtype='D')
+        ext.column('moment', dtype='DH')
+        return ext
+
+    def test_07_external_table_reads_without_differences(self):
+        """A populated table made by another tool reads back as its model."""
+        self.db.adapter.execute(
+            'CREATE TABLE alfa.alfa_ext (id INT AUTO_INCREMENT PRIMARY KEY, small SMALLINT, '
+            'medium MEDIUMINT, flag TINYINT(1), price DECIMAL(10,2), name VARCHAR(50), '
+            'code CHAR(3), note TINYTEXT, bin VARBINARY(16), day DATE, moment DATETIME)')
+        self.db.adapter.execute(
+            "INSERT INTO alfa.alfa_ext (small, medium, flag, price, name, code, note, bin, day, moment) "
+            "VALUES (1, 2, 1, 42.50, 'abcdefghijklmnop', 'abc', 'note', 'x', '2026-01-02', "
+            "'2026-01-02 03:04:05')")
+        self._declare_external_table()
+        assert not self._rediff()
+
+    def test_08_populated_type_and_size_changes_are_skipped(self):
+        """Type changes and size reductions on populated columns need an explicit migration."""
+        ext = self._declare_external_table()
+        ext.column('small', dtype='D')
+        ext.column('name', size=':10')
+        assert self._rediff() == ''
+        warnings = [change['warning'] for change in self.migrator.skipped
+                    if change['capability'] == 'alter_column_type']
+        assert any('alfa.alfa_ext.small: I -> D' in warning for warning in warnings), warnings
+        assert any('alfa.alfa_ext.name: size 0:50 -> 0:10' in warning for warning in warnings), warnings
+        self._declare_external_table()
+        assert not self._rediff()

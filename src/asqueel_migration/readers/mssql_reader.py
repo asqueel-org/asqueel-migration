@@ -290,14 +290,24 @@ class MssqlReader(BaseReader):
                 return 'T'
             col['size'] = f'0:{max_length // 2}'
             return 'A'
+        if data_type == 'varchar':
+            if max_length == -1:
+                return 'T'
+            col['size'] = f'0:{max_length}'
+            return 'A'
         if data_type == 'nchar':
             col['size'] = str(max_length // 2)
             return 'C'
+        if data_type == 'char':
+            col['size'] = str(max_length)
+            return 'C'
         if data_type == 'int':
             return 'serial' if is_identity else 'I'
+        if data_type in ('smallint', 'tinyint'):
+            return 'I'
         if data_type == 'bigint':
             return 'L'
-        if data_type == 'float':
+        if data_type in ('float', 'real'):
             return 'R'
         if data_type in ('numeric', 'decimal'):
             if precision is not None and scale is not None:
@@ -311,11 +321,11 @@ class MssqlReader(BaseReader):
             return 'D'
         if data_type == 'time':
             return 'H'
-        if data_type == 'datetime2':
+        if data_type in ('datetime2', 'datetime', 'smalldatetime'):
             return 'DH'
         if data_type == 'datetimeoffset':
             return 'DHZ'
-        if data_type == 'varbinary':
+        if data_type in ('varbinary', 'binary', 'image'):
             return 'O'
         return 'T'
 
