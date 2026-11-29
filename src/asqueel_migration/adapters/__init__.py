@@ -5,10 +5,11 @@
 adapters - Concrete Database/BaseAdapter pairs per dialect
 ===========================================================
 
-Each dialect contributes one module: PostgreSQL, SQLite, MySQL,
+Each dialect contributes one module: PostgreSQL, SQLite, DuckDB, MySQL,
 Microsoft SQL Server.
 """
 
+from asqueel_migration.adapters.duckdb_adapter import DuckdbAdapter, DuckdbDatabase
 from asqueel_migration.adapters.mssql_adapter import MssqlAdapter, MssqlDatabase
 from asqueel_migration.adapters.mysql_adapter import MysqlAdapter, MysqlDatabase
 from asqueel_migration.adapters.pg_adapter import PgAdapter, PgDatabase
@@ -17,6 +18,7 @@ from asqueel_migration.exceptions import SqlMigrationError
 
 # GenroPy implementation names (``gnr.sql.adapters.gnr<name>``) and their facades.
 DATABASE_CLASSES = {
+    'duckdb': DuckdbDatabase,
     'mssql': MssqlDatabase,
     'mysql': MysqlDatabase,
     'postgres': PgDatabase,
@@ -48,6 +50,8 @@ def database_for(implementation, connection_params, *, application_schemas=None,
 
 __all__ = [
     "DATABASE_CLASSES",
+    "DuckdbAdapter",
+    "DuckdbDatabase",
     "MssqlAdapter",
     "MssqlDatabase",
     "MysqlAdapter",

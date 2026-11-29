@@ -35,7 +35,7 @@ def test_preparation_preserves_source_and_warnings(serialized):
     source = structure()
     source['root']['schemas']['alfa']['tables']['items']['attributes']['comment'] = 'Items'
     original = copy.deepcopy(source)
-    db = SimpleNamespace(adapter=SimpleNamespace(capabilities=SqliteWriter.CAPABILITIES))
+    db = SimpleNamespace(adapter=SimpleNamespace(capabilities=SqliteWriter.CAPABILITIES, writer=SqliteWriter()))
     migrator = SqlMigrator(db, structure=json.dumps(source) if serialized else source)
     warnings = []
     for _ in range(2):

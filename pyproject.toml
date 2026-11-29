@@ -22,6 +22,7 @@ keywords = [
     "database",
     "postgresql",
     "sqlite",
+    "duckdb",
     "diff",
     "ddl",
     "genro",
@@ -54,6 +55,11 @@ mysql = [
 mssql = [
     "pymssql",
 ]
+# DuckDB 2.0 adds ALTER TABLE ... ADD UNIQUE, which the migration uses; it
+# needs Python 3.11 or later.
+duckdb = [
+    "duckdb>=2.0; python_version >= '3.11'",
+]
 validation = [
     "jsonschema>=4.18",
 ]
@@ -78,7 +84,7 @@ docs = [
     "sphinxcontrib-mermaid>=1.0.0",
 ]
 all = [
-    "asqueel-migration[dev,docs,postgresql,mysql,mssql,validation]",
+    "asqueel-migration[dev,docs,postgresql,mysql,mssql,duckdb,validation]",
 ]
 
 [project.scripts]
@@ -113,6 +119,7 @@ markers = [
     "sqlite: marks tests as requiring SQLite (deselect with '-m \"not sqlite\"')",
     "mysql: marks tests as requiring a live MySQL database and Docker",
     "mssql: marks tests as requiring a live Microsoft SQL Server database and Docker",
+    "duckdb: marks tests as requiring the duckdb driver (in-process, no service)",
 ]
 
 [tool.black]

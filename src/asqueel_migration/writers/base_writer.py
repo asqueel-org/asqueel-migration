@@ -13,6 +13,7 @@ target (definizioni di colonne, constraint, indici, ALTER TABLE, ecc.).
 from abc import ABC, abstractmethod
 
 from asqueel_migration._sql import quote_identifier
+from asqueel_migration.exceptions import SqlMigrationError
 
 
 class BaseWriter(ABC):
@@ -26,6 +27,13 @@ class BaseWriter(ABC):
     # Chiave: (old_dtype, new_dtype), Valore: None/True (semplice) o str (espressione USING).
     TYPE_CONVERSIONS: dict[tuple[str, str], str | bool | None] = {}
 
+    #: False when the dialect stores no text length (DuckDB): the migrator
+    #: then compares every text column as ``T`` without size.
+    TEXT_SIZE_STORED = True
+
+    #: Size that the dialect gives to a numeric column declared without one.
+    DEFAULT_NUMERIC_SIZE: str | None = None
+
     # Capability flags declared by each dialect writer. Representation
     # capabilities gate what the migrator keeps in the ORM structure before
     # the diff (an attribute the dialect cannot store never appears on the
@@ -38,6 +46,8 @@ class BaseWriter(ABC):
     #     'index_with_options', 'unique_constraints' (UNIQUE subset only),
     #     'serial4' (32-bit PostgreSQL sequence-backed columns)
     #   placement: 'inline_foreign_keys' (CREATE TABLE only; no ALTER ADD)
+    #   sequences: 'serial_sequence' (the migration creates and drops the
+    #     sequence of a serial column; see DuckdbWriter)
     #   DDL operations: 'alter_column_type', 'drop_constraint',
     #     'add_constraint'
     CAPABILITIES: frozenset[str] = frozenset()
@@ -314,6 +324,14 @@ class BaseWriter(ABC):
             str: Comando SQL.
         """
         ...
+
+    def count_check_sql(self, check, expected, message):
+        """Return a statement that aborts the transaction when ``check`` is not ``expected``.
+
+        Used by the conversion loss rule before commit. Dialects without the
+        rule do not implement it.
+        """
+        raise SqlMigrationError(f'{type(self).__name__} does not implement count_check_sql')
 
     @abstractmethod
     def comment_on_column_sql(self, schema_name, table_name, column_name,

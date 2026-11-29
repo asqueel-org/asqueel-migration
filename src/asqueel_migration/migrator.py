@@ -78,9 +78,9 @@ Configuration parameters
 
 - **force** (default False): accepts type conversions that lose values.
   A value is lost when the inverse conversion does not give back the
-  original value. Each lost value becomes NULL. PostgreSQL and SQLite
-  apply this rule; MySQL and SQL Server refuse type changes on populated
-  columns.
+  original value. Each lost value becomes NULL. PostgreSQL, SQLite and
+  DuckDB apply this rule; MySQL and SQL Server refuse type changes on
+  populated columns.
 
 - **backup** (default False, implies force): keeps the original values of
   a column with lost values in a backup column. Allows verifying
@@ -322,6 +322,15 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
 
     def applyTableCapabilities(self, caps, tablepath, table):
         """Strip unsupported attributes from one table of the ormStructure."""
+        writer = self.db.adapter.writer
+        for column in table.get('columns', {}).values():
+            attributes = column['attributes']
+            if not writer.TEXT_SIZE_STORED and attributes.get('dtype') in ('A', 'C', 'P', 'T', 'X', 'Z'):
+                # The dialect stores every text column as one type without length.
+                attributes['dtype'] = 'T'
+                attributes.pop('size', None)
+            if writer.DEFAULT_NUMERIC_SIZE and attributes.get('dtype') == 'N' and not attributes.get('size'):
+                attributes['size'] = writer.DEFAULT_NUMERIC_SIZE
         if 'serial4' not in caps:
             for column_name, column in table.get('columns', {}).items():
                 if column['attributes'].get('dtype') == 'serial4':

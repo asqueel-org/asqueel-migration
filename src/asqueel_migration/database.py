@@ -142,6 +142,10 @@ class BaseAdapter(ABC):
     def struct_is_empty_column(self, schema_name, table_name, column_name):
         return self.reader.is_empty_column(schema_name, table_name, column_name)
 
+    def conversion_refusal(self, schema_name, table_name, column_name):
+        """Return why the dialect cannot change the type of this column, or None."""
+        return None
+
     @property
     @abstractmethod
     def reader(self):

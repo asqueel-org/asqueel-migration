@@ -67,6 +67,15 @@ columns use the GenroPy legacy names (`character varying`, `character`,
 are read as the same dtypes. Legacy `TIMESTAMP` is recognized as `DH`; this does not imply arbitrary type aliases are
 interchangeable. SQLite integer primary keys should use `I`, not `serial`.
 
+## DuckDB
+
+DuckDB refuses most `ALTER TABLE` operations on a table with an index, and on a
+table that a foreign key references. A nullable `ADD COLUMN` works on both; a
+`NOT NULL` column with a default fails on a referenced table at apply and rolls
+back. Type changes in these cases are skipped before the plan. DuckDB has no `ADD FOREIGN KEY`
+and no `DROP CONSTRAINT`: foreign keys and UNIQUE constraints exist only from
+table creation. When a change is not supported, create the table again.
+
 ## PostgreSQL type and size conversions
 
 Planning counts the values that a dtype or size change would lose. A value is

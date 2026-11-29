@@ -779,6 +779,11 @@ class CommandBuilderMixin:
             newvalue: New dtype.
         """
         adapter = self.db.adapter
+        refusal = adapter.conversion_refusal(item['schema_name'], item['table_name'], column_name)
+        if refusal:
+            self.record_skipped(
+                'alter_column_type', f"{item['schema_name']}.{item['table_name']}.{column_name}: {refusal}")
+            return
         # A size-only change has no entry: it is a plain cast to the new type.
         conversion_def = adapter.TYPE_CONVERSIONS.get((oldvalue, newvalue))
         schema_name = item['schema_name']
@@ -793,7 +798,7 @@ class CommandBuilderMixin:
         actual = actual_table['columns'][column_name]['attributes']
         old_sql_type = adapter.columnSqlType(dtype=actual['dtype'], size=actual.get('size'))
         if isinstance(conversion_def, str):
-            converted = conversion_def.format(column_name=column)
+            converted = conversion_def.format(column_name=column, new_sql_type=new_sql_type)
         else:
             converted = f'{column}::{new_sql_type}'
         exact = f'({converted})::{old_sql_type} IS NOT DISTINCT FROM {column}'
@@ -839,7 +844,7 @@ class CommandBuilderMixin:
             table_dict.setdefault('pre_commands', []).extend([
                 f'ALTER TABLE {full_table} ADD COLUMN {backup} {old_sql_type}',
                 f'UPDATE {full_table} SET {backup} = {column}',
-                f"COMMENT ON COLUMN {full_table}.{backup} IS '{BACKUP_COMMENT}'",
+                adapter.struct_comment_on_column_sql(schema_name, table_name, backup_column_name, BACKUP_COMMENT),
             ])
             check = f'SELECT count(*) FROM {full_table} WHERE {backup} IS NOT NULL AND {column} IS NULL'
             expected = lost
@@ -852,11 +857,9 @@ class CommandBuilderMixin:
         else:
             check = f'SELECT count(*) FROM {full_table} WHERE {column} IS NULL'
             expected = lost + nulls
-        message = f'lost value count changed for {context}'.replace("'", "''")
         self.add_post_command(
             schema_name, table_name,
-            f"DO $asq$ BEGIN IF ({check}) <> {expected} THEN RAISE EXCEPTION '{message}'; "
-            f"END IF; END $asq$")
+            adapter.writer.count_check_sql(check, expected, f'lost value count changed for {context}'))
         columns_dict[column_name]['command'] = adapter.struct_alter_column_with_conversion_sql(
             column_name=column_name, new_sql_type=new_sql_type,
             conversion_expression=f'CASE WHEN {exact} THEN {converted} END',
@@ -1038,6 +1041,11 @@ class CommandBuilderMixin:
         table_dict = self.schema_tables(item['schema_name'])[item['table_name']]
         entity_name = item['entity_name']
         table_dict['columns'][entity_name]['command'] = f'DROP COLUMN {self.db.adapter.adaptSqlName(entity_name)}'
+        if self.serial_sequence(item):
+            self.add_post_command(
+                item['schema_name'], item['table_name'],
+                self.db.adapter.writer.drop_serial_sequence_sql(
+                    item['schema_name'], item['table_name'], entity_name))
 
     def removed_index(self, item=None, **kwargs):
         """Handler for removed indexes. No-op for safety."""
@@ -1091,6 +1099,11 @@ class CommandBuilderMixin:
             "command": f'ADD {sql}'
         }
 
+    def serial_sequence(self, col):
+        """Return True when the migration manages the sequence of this ``serial`` column."""
+        return (col['attributes'].get('dtype') == 'serial'
+                and 'serial_sequence' in self.db.adapter.capabilities)
+
     def columnSql(self, col):
         """Generate the SQL definition of a column for a CREATE TABLE.
 
@@ -1106,12 +1119,19 @@ class CommandBuilderMixin:
         colattr = col['attributes']
         if colattr.get('unique'):
             self.addColumnUniqueConstraint(col)
+        default = colattr.get('sqldefault')
+        if self.serial_sequence(col):
+            writer = self.db.adapter.writer
+            table_dict = self.schema_tables(col['schema_name'])[col['table_name']]
+            table_dict.setdefault('pre_commands', []).append(writer.create_serial_sequence_sql(
+                col['schema_name'], col['table_name'], col['entity_name']))
+            default = writer.serial_default(col['schema_name'], col['table_name'], col['entity_name'])
         return self.db.adapter.columnSqlDefinition(
             col['entity_name'],
             dtype=colattr['dtype'],
             size=colattr.get('size'),
             notnull=colattr.get('notnull', False),
-            default=colattr.get('sqldefault'),
+            default=default,
             extra_sql=colattr.get('extra_sql'),
             generated_expression=colattr.get('generated_expression')
         )
