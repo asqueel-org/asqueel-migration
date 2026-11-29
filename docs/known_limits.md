@@ -99,6 +99,16 @@ NULL. `backup=True` also keeps the original values, with their type, in
 column or a used backup name blocks the change. Text to timestamp counts a
 non-canonical spelling, such as `'2024-01-01'`, as a loss.
 
+## Numeric columns without size
+
+`N` is a Python `Decimal` and a value is never rounded. PostgreSQL and SQLite
+keep a bare `numeric`. MySQL `decimal`, SQL Server `numeric` and DuckDB
+`DECIMAL` without size round (to `(10,0)`, `(18,0)` and `(18,3)`). On these
+three dialects an `N` without size is `numeric(38,10)`: 28 integer digits and
+10 decimals. 38 is the maximum precision of SQL Server and DuckDB. An existing
+MySQL or SQL Server column created without size reads as `(10,0)` or `(18,0)`.
+The next migration widens it to `(38,10)` under the loss rule, without loss.
+
 ## MySQL and SQL Server type and size conversions
 
 MySQL and SQL Server follow the same loss rule as PostgreSQL, SQLite and

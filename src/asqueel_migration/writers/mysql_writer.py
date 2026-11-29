@@ -93,6 +93,9 @@ class MysqlWriter(BaseWriter):
     # MySQL 8 supports foreign keys, table constraints and the three DDL
     # operations; everything else in the vocabulary is stripped/gated by
     # the shared code (see BaseWriter.CAPABILITIES).
+    #: The bare numeric type rounds: an unsized N gets the common size.
+    DEFAULT_NUMERIC_SIZE = BaseWriter.NUMERIC_SIZE_WITHOUT_SIZE
+
     CAPABILITIES = frozenset({
         'foreign_keys', 'table_constraints',
         'alter_column_type', 'drop_constraint', 'add_constraint',
