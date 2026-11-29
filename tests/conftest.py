@@ -12,6 +12,9 @@ import os
 
 import pytest
 
+# Fixtures shared by the tests that run one scenario on the five backends.
+from .support.live_backends import backend_db, mssql_container, mysql_container  # noqa: E402,F401
+
 
 def _pg_config():
     """Return ``(conn_params, instance)``; instance is not None only for

@@ -105,7 +105,9 @@ class ExecutorMixin:
                 extensions_sql_commands
             )
 
-        command_list = []
+        removals = dbitem.get('removals', {})
+        # Foreign keys are dropped first: a removed index or table may need it gone.
+        command_list = list(removals.get('relations', []))
         relation_command_list = []
 
         # Process each schema
@@ -128,6 +130,8 @@ class ExecutorMixin:
 
         # FKs are added last to respect dependencies
         command_list += relation_command_list
+        # Removed tables are dropped after every other change.
+        command_list += removals.get('table_commands', [])
         self.sql_commands['build_commands'] = '\n'.join(command_list)
 
         ordered_phases = (

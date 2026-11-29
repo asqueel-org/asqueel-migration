@@ -6,9 +6,20 @@ marks features not yet released in 0.2.1.
 ## Additive comparison, removals and renames
 
 The engine checks whether the database can host the model. Extra database
-objects remain. `allow_removals=True` enables the implemented DROP COLUMN handler;
-it does not delete tables, schemas, indexes, relations, constraints or extensions.
-Column drops can fail on dependencies and do not perform an automatic cascade.
+objects remain. `allow_removals=True` drops the tables, columns, indexes and
+foreign keys that the model does not have. It does not drop schemas,
+constraints or extensions. No drop uses CASCADE: a drop that a dependency
+blocks fails and rolls back on the atomic dialects.
+
+- Foreign keys are dropped first, then columns and indexes, then tables.
+- A removed table is dropped after the removed tables that reference it.
+- MySQL keeps the index that it created for a foreign key. The migration
+  drops that index with the foreign key.
+- SQLite and DuckDB cannot drop a foreign key. The removal is skipped as
+  `drop_constraint`. A removed table that a kept table references is
+  skipped too.
+- DuckDB drops the sequence of a `serial` column after its table.
+- A `<column>_bck` column of a conversion backup is never dropped.
 Table and column renames are not inferred: a new name is treated as an addition,
 and opting into removals can lose data. Index/constraint names are normally
 ignored when structural identity matches. Use a deliberate external migration

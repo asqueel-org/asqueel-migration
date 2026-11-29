@@ -174,8 +174,8 @@ prevent concurrent external DDL between inspection and execution.
 
 The default `allow_removals=False` preserves database-only objects. Set
 `allow_removals=True` for **both** planning and application to enable implemented
-removal operations, currently `DROP COLUMN`. It does not enable inference of
-renames or whole-table removal.
+removal operations: tables, columns, indexes and foreign keys that the model
+does not have. It does not enable inference of renames.
 
 ### Connection ownership
 
@@ -327,9 +327,8 @@ preserve the physical name and each column's descending order on introspection.
 Index rebuilds target the existing physical name in its schema/table namespace;
 `ignore_constraint_name=True` retains that name even if the producer supplies
 another. With `ignore_constraint_name=False`, a name-only change uses native
-rename in PostgreSQL/MySQL and a drop/create in SQLite/SQL Server. Removing an
-index from the model still does not automatically drop it, except for column
-uniqueness as described below.
+rename in PostgreSQL/MySQL and a drop/create in SQLite/SQL Server. An index
+removed from the model is dropped only with `allow_removals=True`.
 
 For column uniqueness, migration follows the legacy rule: an existing
 non-partial UNIQUE index on one plain, non-primary-key column enforces the
