@@ -8,7 +8,6 @@ from asqueel_migration import (
     database_for,
     plan_migration,
 )
-from asqueel_migration.exceptions import SqlMigrationError
 
 duckdb = pytest.importorskip('duckdb', minversion='2.0')
 pytestmark = pytest.mark.duckdb
@@ -178,8 +177,51 @@ def test_failed_ddl_rolls_back_the_whole_unit(db):
     assert rows(db, "SELECT count(*) FROM duckdb_columns() WHERE column_name = 'note'") == [(0,)]
 
 
-def test_serial_is_refused(db):
-    structure = model()
+def serial_model(extra=()):
+    structure = model(loose_extra=extra)
     structure['root']['schemas']['alfa']['tables']['loose']['columns']['id']['attributes']['dtype'] = 'serial'
-    with pytest.raises(SqlMigrationError, match='serial is not supported by DuckDB'):
-        plan_migration(db, structure)
+    return structure
+
+
+def sequences(db):
+    return rows(db, 'SELECT schema_name, sequence_name FROM duckdb_sequences() ORDER BY sequence_name')
+
+
+def test_serial_key_uses_a_sequence_and_reads_back(db):
+    result = migrate(db, serial_model())
+    assert result['verified']
+    assert sequences(db) == [('alfa', 'loose_id_seq')]
+    db.adapter.execute("INSERT INTO alfa.loose (value) VALUES ('a'), ('b')")
+    assert rows(db, 'SELECT id, value FROM alfa.loose ORDER BY id') == [(1, 'a'), (2, 'b')]
+    assert plan_migration(db, serial_model())['empty']
+
+
+def test_serial_column_added_and_removed_with_its_sequence(db):
+    migrate(db, model())
+    db.adapter.execute("INSERT INTO alfa.loose VALUES (1, 'a'), (2, 'b')")
+    structure = model(loose_extra=[{'name': 'counter', 'dtype': 'serial'}])
+    plan = plan_migration(db, structure)
+    assert plan['sql'].index('CREATE SEQUENCE') < plan['sql'].index('ADD COLUMN')
+    assert migrate(db, structure)['verified']
+    assert sequences(db) == [('alfa', 'loose_counter_seq')]
+    assert rows(db, 'SELECT id, counter FROM alfa.loose ORDER BY id') == [(1, 1), (2, 2)]
+    assert plan_migration(db, structure)['empty']
+    plan = plan_migration(db, model(), allow_removals=True)
+    assert plan['sql'].index('DROP COLUMN') < plan['sql'].index('DROP SEQUENCE')
+    assert migrate(db, model(), allow_removals=True)['verified']
+    assert sequences(db) == []
+    assert plan_migration(db, model(), allow_removals=True)['empty']
+
+
+def test_nextval_default_with_another_sequence_stays_a_default(db):
+    migrate(db, model())
+    db.adapter.execute('CREATE SEQUENCE alfa.shared_seq; '
+                       "ALTER TABLE alfa.loose ADD COLUMN counter BIGINT DEFAULT nextval('alfa.shared_seq')")
+    reader = db.adapter.reader
+    reader.connect()
+    try:
+        columns = reader.fetch_base_structure(['alfa'])
+    finally:
+        reader.close()
+    counter = next(col for col in columns if col['name'] == 'counter')
+    assert (counter['dtype'], counter['sqldefault']) == ('L', "nextval('alfa.shared_seq')")

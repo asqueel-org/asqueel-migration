@@ -46,6 +46,8 @@ class BaseWriter(ABC):
     #     'index_with_options', 'unique_constraints' (UNIQUE subset only),
     #     'serial4' (32-bit PostgreSQL sequence-backed columns)
     #   placement: 'inline_foreign_keys' (CREATE TABLE only; no ALTER ADD)
+    #   sequences: 'serial_sequence' (the migration creates and drops the
+    #     sequence of a serial column; see DuckdbWriter)
     #   DDL operations: 'alter_column_type', 'drop_constraint',
     #     'add_constraint'
     CAPABILITIES: frozenset[str] = frozenset()

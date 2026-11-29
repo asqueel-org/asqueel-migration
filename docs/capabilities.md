@@ -78,9 +78,12 @@ change is not supported, so the migration covers creation and additive changes.
 | Index | Yes | Yes | — | — |
 
 All text dtypes are `VARCHAR` without length: the desired structure compares
-them as `T` without size. An unsized `N` is `DECIMAL(18,3)`. `serial`,
-generated columns, CHECK constraints and foreign key actions other than
-`NO ACTION` are refused. A type change follows the conversion loss rule with
+them as `T` without size. An unsized `N` is `DECIMAL(18,3)`. `serial` is
+`BIGINT` with the default `nextval('<schema>.<table>_<column>_seq')`. The
+migration creates the sequence before the column and drops it after the
+column. A table drop is not managed: drop its sequences by hand. Generated
+columns, CHECK constraints and foreign key actions other than `NO ACTION`
+are refused. A type change follows the conversion loss rule with
 `TRY_CAST`. It is skipped as `alter_column_type` when the table has an index,
 when the column is part of a PRIMARY KEY or UNIQUE constraint, or when a
 foreign key references the table: DuckDB refuses these changes.

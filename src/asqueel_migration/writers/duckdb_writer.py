@@ -14,7 +14,9 @@ Type map
 
 All text dtypes become ``VARCHAR``: DuckDB does not enforce or store a text
 length. An unsized ``N`` becomes ``DECIMAL(18,3)``, the DuckDB default, so
-the read-back size is stable. ``serial`` has no DuckDB type and is refused.
+the read-back size is stable. ``serial`` becomes ``BIGINT`` with the default
+``nextval('<schema>.<table>_<column>_seq')``. The migration creates that
+sequence before the column and drops it after the column.
 
 Capabilities
 ------------
@@ -25,6 +27,7 @@ supported. Type changes follow the conversion loss rule with ``TRY_CAST``.
 One ALTER TABLE carries one action.
 """
 
+from asqueel_migration._sql import quote_identifier
 from asqueel_migration.exceptions import SqlMigrationError
 from asqueel_migration.writers.base_writer import BaseWriter
 
@@ -42,6 +45,7 @@ REV_TYPES_DICT = {
     'N': 'DECIMAL',
     'O': 'BLOB',
     'R': 'FLOAT',
+    'serial': 'BIGINT',
     'jsonb': 'JSON',
     **dict.fromkeys(TEXT_DTYPES, 'VARCHAR'),
 }
@@ -51,6 +55,17 @@ DEFAULT_NUMERIC_SIZE = '18,3'
 # Every pair among these dtypes converts with TRY_CAST: a value that does not
 # convert becomes NULL, and the loss rule counts it as a lost value.
 CONVERTIBLE = ('B', 'D', 'DH', 'DHZ', 'H', 'I', 'L', 'N', 'R', 'T')
+
+
+def serial_sequence_name(schema_name, table_name, column_name):
+    """Return the quoted full name of the sequence of a ``serial`` column."""
+    return f'{quote_identifier(schema_name)}.{quote_identifier(f"{table_name}_{column_name}_seq")}'
+
+
+def serial_default(schema_name, table_name, column_name):
+    """Return the default of a ``serial`` column, as DuckDB stores it."""
+    literal = serial_sequence_name(schema_name, table_name, column_name).replace("'", "''")
+    return f"nextval('{literal}')"
 
 
 class DuckdbWriter(BaseWriter):
@@ -63,7 +78,7 @@ class DuckdbWriter(BaseWriter):
 
     CAPABILITIES = frozenset({
         'foreign_keys', 'inline_foreign_keys', 'unique_constraints', 'comments',
-        'alter_column_type', 'conversion_loss_rule',
+        'alter_column_type', 'conversion_loss_rule', 'serial_sequence',
     })
 
     #: DuckDB stores no text length: the desired structure drops it.
@@ -72,9 +87,6 @@ class DuckdbWriter(BaseWriter):
     DEFAULT_NUMERIC_SIZE = DEFAULT_NUMERIC_SIZE
 
     def column_sql_type(self, dtype, size=None):
-        if dtype == 'serial':
-            raise SqlMigrationError(
-                'serial is not supported by DuckDB: use I or L with an explicit default')
         if dtype in TEXT_DTYPES:
             return 'VARCHAR'
         if dtype == 'N':
@@ -164,6 +176,18 @@ class DuckdbWriter(BaseWriter):
 
     def add_table_pkey_sql(self, schema_name, table_name, pkeys):
         raise SqlMigrationError('Changing a primary key is not supported by the DuckDB migration')
+
+    def create_serial_sequence_sql(self, schema_name, table_name, column_name):
+        """Return the CREATE SEQUENCE statement for a ``serial`` column."""
+        return f'CREATE SEQUENCE {serial_sequence_name(schema_name, table_name, column_name)}'
+
+    def drop_serial_sequence_sql(self, schema_name, table_name, column_name):
+        """Return the DROP SEQUENCE statement for a removed ``serial`` column."""
+        return f'DROP SEQUENCE {serial_sequence_name(schema_name, table_name, column_name)}'
+
+    def serial_default(self, schema_name, table_name, column_name):
+        """Return the default of a ``serial`` column."""
+        return serial_default(schema_name, table_name, column_name)
 
     def create_extension_sql(self, extension_name):
         raise SqlMigrationError('Extensions are not managed by the DuckDB migration')

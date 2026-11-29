@@ -10,6 +10,8 @@ Reads the catalog functions ``duckdb_schemas()``, ``duckdb_tables()``,
 the current database.
 
 - Text columns read as ``T`` without size: DuckDB stores no text length.
+- A ``BIGINT`` column with the default ``nextval('<schema>.<table>_<column>_seq')``
+  reads as ``serial`` without default. Another ``nextval`` default stays a default.
 - Foreign keys reference a table of the same schema; their actions are
   always ``NO ACTION``.
 - Index columns come from the stored ``CREATE INDEX`` text.
@@ -22,6 +24,7 @@ from collections import defaultdict
 
 from asqueel_migration.exceptions import NonExistingDbException, SqlConnectionException
 from asqueel_migration.readers.base_reader import BaseReader
+from asqueel_migration.writers.duckdb_writer import serial_default
 
 DUCKDB_TYPES_DICT = {
     'BIGINT': 'L',
@@ -125,6 +128,8 @@ class DuckdbReader(BaseReader):
             }
             if column_name is not None:
                 dtype, size = self._reverse_type(data_type)
+                if dtype == 'L' and column_default == serial_default(schema_name, table_name, column_name):
+                    dtype, column_default = 'serial', None
                 col.update({'dtype': dtype, 'sqldefault': column_default, 'comment': comment,
                             '_pg_table_comment': table_comment})
                 if size is not None:

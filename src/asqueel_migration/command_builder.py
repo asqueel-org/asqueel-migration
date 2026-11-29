@@ -997,6 +997,11 @@ class CommandBuilderMixin:
         table_dict = self.schema_tables(item['schema_name'])[item['table_name']]
         entity_name = item['entity_name']
         table_dict['columns'][entity_name]['command'] = f'DROP COLUMN {self.db.adapter.adaptSqlName(entity_name)}'
+        if self.serial_sequence(item):
+            self.add_post_command(
+                item['schema_name'], item['table_name'],
+                self.db.adapter.writer.drop_serial_sequence_sql(
+                    item['schema_name'], item['table_name'], entity_name))
 
     def removed_index(self, item=None, **kwargs):
         """Handler for removed indexes. No-op for safety."""
@@ -1050,6 +1055,11 @@ class CommandBuilderMixin:
             "command": f'ADD {sql}'
         }
 
+    def serial_sequence(self, col):
+        """Return True when the migration manages the sequence of this ``serial`` column."""
+        return (col['attributes'].get('dtype') == 'serial'
+                and 'serial_sequence' in self.db.adapter.capabilities)
+
     def columnSql(self, col):
         """Generate the SQL definition of a column for a CREATE TABLE.
 
@@ -1065,12 +1075,19 @@ class CommandBuilderMixin:
         colattr = col['attributes']
         if colattr.get('unique'):
             self.addColumnUniqueConstraint(col)
+        default = colattr.get('sqldefault')
+        if self.serial_sequence(col):
+            writer = self.db.adapter.writer
+            table_dict = self.schema_tables(col['schema_name'])[col['table_name']]
+            table_dict.setdefault('pre_commands', []).append(writer.create_serial_sequence_sql(
+                col['schema_name'], col['table_name'], col['entity_name']))
+            default = writer.serial_default(col['schema_name'], col['table_name'], col['entity_name'])
         return self.db.adapter.columnSqlDefinition(
             col['entity_name'],
             dtype=colattr['dtype'],
             size=colattr.get('size'),
             notnull=colattr.get('notnull', False),
-            default=colattr.get('sqldefault'),
+            default=default,
             extra_sql=colattr.get('extra_sql'),
             generated_expression=colattr.get('generated_expression')
         )
