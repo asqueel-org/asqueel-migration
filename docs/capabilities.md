@@ -77,7 +77,7 @@ change is not supported, so the migration covers creation and additive changes.
 | Index | Yes | Yes | — | Opt-in |
 
 All text dtypes are `VARCHAR` without length: the desired structure compares
-them as `T` without size. An unsized `N` is `DECIMAL(18,3)`. `serial` is
+them as `T` without size. An unsized `N` is `DECIMAL(38,10)`. `serial` is
 `BIGINT` with the default `nextval('<schema>.<table>_<column>_seq')`. The
 migration creates the sequence before the column and drops it after the
 column or the table. Generated

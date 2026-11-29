@@ -31,7 +31,15 @@ class BaseWriter(ABC):
     #: then compares every text column as ``T`` without size.
     TEXT_SIZE_STORED = True
 
+    #: Size of an ``N`` column declared without one, on the dialects whose bare
+    #: numeric type rounds: MySQL ``decimal(10,0)``, SQL Server
+    #: ``numeric(18,0)``, DuckDB ``DECIMAL(18,3)``. ``N`` is a Python Decimal
+    #: and a value is never rounded, so these dialects use the widest common
+    #: precision (38, the SQL Server and DuckDB maximum) with 10 decimals.
+    NUMERIC_SIZE_WITHOUT_SIZE = '38,10'
+
     #: Size that the dialect gives to a numeric column declared without one.
+    #: None keeps the bare type (PostgreSQL ``numeric`` keeps every decimal).
     DEFAULT_NUMERIC_SIZE: str | None = None
 
     #: True when the dialect converts a column with ``ALTER ... USING``

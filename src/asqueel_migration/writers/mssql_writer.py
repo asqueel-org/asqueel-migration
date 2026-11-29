@@ -77,6 +77,9 @@ class MssqlWriter(BaseWriter):
     # SQL Server supports FKs, table constraints, filtered indexes and the
     # DDL operations; it lacks the representation features stripped by the
     # shared migrator (see BaseWriter.CAPABILITIES).
+    #: The bare numeric type rounds: an unsized N gets the common size.
+    DEFAULT_NUMERIC_SIZE = BaseWriter.NUMERIC_SIZE_WITHOUT_SIZE
+
     CAPABILITIES = frozenset({
         'foreign_keys', 'table_constraints', 'index_where',
         'alter_column_type', 'drop_constraint', 'add_constraint',
