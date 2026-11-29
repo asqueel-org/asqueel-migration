@@ -73,14 +73,13 @@ Configuration parameters
   skips entities in those schemas.
 
 - **removeDisabled** (default True): skips removal events. Disabling this
-  flag enables the implemented removal handler, ``DROP COLUMN``; other
-  removal handlers preserve database-only entities.
+  flag drops the tables, columns, indexes and foreign keys that the
+  desired structure does not have.
 
 - **force** (default False): accepts type conversions that lose values.
   A value is lost when the inverse conversion does not give back the
-  original value. Each lost value becomes NULL. PostgreSQL, SQLite and
-  DuckDB apply this rule; MySQL and SQL Server refuse type changes on
-  populated columns.
+  original value. Each lost value becomes NULL. Every dialect applies
+  this rule.
 
 - **backup** (default False, implies force): keeps the original values of
   a column with lost values in a backup column. Allows verifying

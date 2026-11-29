@@ -261,15 +261,15 @@ class TestMysqlMigration:
         self._declare_external_table()
         assert not self._rediff()
 
-    def test_08_populated_type_and_size_changes_are_skipped(self):
-        """Type changes and size reductions on populated columns need an explicit migration."""
+    def test_08_populated_type_and_size_changes_follow_the_loss_rule(self):
+        """A type change or a size reduction that loses a value is skipped by default."""
         ext = self._declare_external_table()
         ext.column('small', dtype='D')
         ext.column('name', size=':10')
         assert self._rediff() == ''
-        warnings = [change['warning'] for change in self.migrator.skipped
-                    if change['capability'] == 'alter_column_type']
-        assert any('alfa.alfa_ext.small: I -> D' in warning for warning in warnings), warnings
-        assert any('alfa.alfa_ext.name: size 0:50 -> 0:10' in warning for warning in warnings), warnings
+        skipped = {change['context'] for change in self.migrator.skipped
+                   if change['capability'] == 'lossless_column_conversion'}
+        assert skipped == {'alfa.alfa_ext (small): conversion would lose values',
+                           'alfa.alfa_ext (name): conversion would lose values'}, skipped
         self._declare_external_table()
         assert not self._rediff()

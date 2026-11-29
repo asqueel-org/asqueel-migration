@@ -136,7 +136,7 @@ jobs:
           python -m pip install -e ".[dev,mysql]"
 
       - name: Run MySQL integration tests
-        run: pytest -m mysql --no-cov tests/test_migration_mysql.py tests/test_removals.py
+        run: pytest -m mysql --no-cov tests/test_migration_mysql.py tests/test_removals.py tests/test_conversion_backends.py
 
   mssql:
     name: MSSQL integration
@@ -155,4 +155,4 @@ jobs:
           python -m pip install -e ".[dev,mssql]"
 
       - name: Run MSSQL integration tests
-        run: pytest -m mssql --no-cov tests/test_migration_mssql.py tests/test_removals.py
+        run: pytest -m mssql --no-cov tests/test_migration_mssql.py tests/test_removals.py tests/test_conversion_backends.py
