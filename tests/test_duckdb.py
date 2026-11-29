@@ -10,7 +10,7 @@ from asqueel_migration import (
 )
 from asqueel_migration.exceptions import SqlMigrationError
 
-duckdb = pytest.importorskip('duckdb')
+duckdb = pytest.importorskip('duckdb', minversion='2.0')
 pytestmark = pytest.mark.duckdb
 
 

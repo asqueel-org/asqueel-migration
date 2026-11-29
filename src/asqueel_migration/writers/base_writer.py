@@ -32,7 +32,7 @@ class BaseWriter(ABC):
     TEXT_SIZE_STORED = True
 
     #: Size that the dialect gives to a numeric column declared without one.
-    DEFAULT_NUMERIC_SIZE = None
+    DEFAULT_NUMERIC_SIZE: str | None = None
 
     # Capability flags declared by each dialect writer. Representation
     # capabilities gate what the migrator keeps in the ORM structure before

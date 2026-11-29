@@ -55,8 +55,10 @@ mysql = [
 mssql = [
     "pymssql",
 ]
+# DuckDB 2.0 adds ALTER TABLE ... ADD UNIQUE, which the migration uses; it
+# needs Python 3.11 or later.
 duckdb = [
-    "duckdb>=1.5.3",
+    "duckdb>=2.0; python_version >= '3.11'",
 ]
 validation = [
     "jsonschema>=4.18",

@@ -48,7 +48,7 @@ pip install "asqueel-migration[postgresql]"
 ```
 
 Extras: `postgresql` (psycopg 3), `mysql` (PyMySQL), `mssql`
-(pymssql), `duckdb` (duckdb), `validation` (jsonschema), `docs`, `dev`, `all`.
+(pymssql), `duckdb` (duckdb 2.0+, Python 3.11+), `validation` (jsonschema), `docs`, `dev`, `all`.
 SQLite needs no extra (stdlib driver). `all` includes all the extras listed above.
 
 ## Quickstart
