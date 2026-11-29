@@ -9,8 +9,7 @@ This module contains the :class:`ExecutorMixin`, responsible for:
 
 2. **Executing** the SQL commands on the database via the adapter.
 
-3. **Verifying** type conversions with backup to detect
-   potential data loss.
+3. **Reporting** the backup columns that type conversions created.
 
 Command ordering
 -----------------
@@ -46,17 +45,13 @@ All remaining DDL is then submitted as one unit:
 Execution stops at the first error. Atomic dialects roll back the DDL unit;
 best-effort dialects can retain statements completed before the failure.
 
-Backup conversion verification
--------------------------------
+Backup conversion report
+------------------------
 
-When the ``--backup`` flag is used for type conversions,
-the ``verifyConversionBackups()`` method checks for data loss
-by comparing the converted column with the backup:
-
-- If ``backup_column IS NOT NULL AND column IS NULL``: data lost
-- If no loss: the backup column is automatically removed
-- If there is loss: the backup column is preserved and a
-  report is generated for the user
+A backup column ``<column>_bck`` exists only when a conversion lost values
+and ``--backup`` was used. The DDL unit verifies the planned count of lost
+values before commit. ``verifyConversionBackups()`` returns the backup
+columns of the last applied DDL.
 """
 
 from ._sql import quote_identifier
@@ -277,7 +272,7 @@ class ExecutorMixin:
             try:
                 adapter.execute(ddl_commands, autoCommit=not atomic)
                 result['phases_applied'].append('ddl')
-                self._sqlite_backups = getattr(self, '_planned_sqlite_backups', {})
+                self._applied_backups = dict(getattr(self, '_planned_backups', {}))
             except Exception as error:
                 database_created = 'database_creation' in result['phases_applied']
                 raise MigrationExecutionError(
@@ -288,89 +283,15 @@ class ExecutorMixin:
         return result
 
     def verifyConversionBackups(self):
-        """Verify backup columns after type conversions.
+        """Return the backup columns that the last applied DDL created.
 
-        After a migration with ``--backup``, this method checks
-        each backup column for data loss:
-
-        - **No loss** (all values converted correctly):
-          the backup column is automatically dropped.
-
-        - **Loss detected** (values that were non-NULL are now NULL):
-          the backup column is preserved and the report includes the
-          number of lost values and the backup column name.
-
-        - **Error during verification**: the backup column is
-          preserved for safety.
+        A backup column exists only when a conversion lost values. The DDL
+        unit verifies the planned count of lost values before commit, so
+        this method reads no data.
 
         Returns:
-            dict: Report of conversions with data loss. Keys in the
-            format ``schema.table.column``, values with ``lost_values``,
-            ``backup_column``, ``conversion``, ``message``.
-            Empty dictionary if no loss or no backups.
+            dict: Keys in the format ``schema.table.column``, values with
+            ``lost_values``, ``backup_column``, ``conversion``, ``message``.
+            Empty dictionary if no conversion lost values with backup.
         """
-        # SQLite verifies each stored backup and the exact loss count before commit.
-        if getattr(self, '_sqlite_backups', None):
-            return dict(self._sqlite_backups)
-        if not hasattr(self, '_conversion_backups') or not self._conversion_backups:
-            return {}
-
-        data_loss_report = {}
-
-        for backup_info in self._conversion_backups:
-            schema = backup_info['schema']
-            table = backup_info['table']
-            column = backup_info['column']
-            backup_column = backup_info['backup_column']
-            old_dtype = backup_info['old_dtype']
-            new_dtype = backup_info['new_dtype']
-
-            full_table = f'{quote_identifier(schema)}.{quote_identifier(table)}'
-
-            # Count lost values: backup non-NULL but converted column NULL
-            check_sql = f'''
-                SELECT COUNT(*) FROM {full_table}
-                WHERE {quote_identifier(backup_column)} IS NOT NULL AND {quote_identifier(column)} IS NULL
-            '''
-
-            try:
-                result = self.db.execute(check_sql)
-                row = result.fetchone() if result else None
-                lost_count = row[0] if row else 0
-                # End the read transaction: its lock would block the DROP
-                # below, which runs on a separate connection.
-                self.db.commit()
-
-                if lost_count > 0:
-                    # Data loss: preserve backup and report
-                    data_loss_report[f'{schema}.{table}.{column}'] = {
-                        'lost_values': lost_count,
-                        'backup_column': backup_column,
-                        'conversion': f'{old_dtype} -> {new_dtype}',
-                        'message': (
-                            f'WARNING: {lost_count} value(s) could not be '
-                            f'converted. Original data preserved in column '
-                            f'{quote_identifier(backup_column)}.'
-                        )
-                    }
-                else:
-                    # No loss: remove backup
-                    drop_sql = (
-                        f'ALTER TABLE {full_table} '
-                        f'DROP COLUMN {quote_identifier(backup_column)}'
-                    )
-                    self.db.adapter.execute(drop_sql, autoCommit=True)
-
-            except Exception as e:
-                # On error, preserve backup for safety
-                data_loss_report[f'{schema}.{table}.{column}'] = {
-                    'error': str(e),
-                    'backup_column': backup_column,
-                    'message': (
-                        f'Could not verify conversion. Backup column '
-                        f'{quote_identifier(backup_column)} preserved.'
-                    )
-                }
-
-        self._conversion_backups = []
-        return data_loss_report
+        return dict(getattr(self, '_applied_backups', {}))

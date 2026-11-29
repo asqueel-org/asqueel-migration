@@ -31,7 +31,9 @@ standalone removal is not implemented.
 
 Foreign key deferral and index method, predicate, tablespace and storage options
 are represented. Type conversion depends on the conversion matrix and existing
-data; `force`/`backup` can be destructive. `serial` means 64-bit BIGSERIAL; `serial4` declares 32-bit sequence-backed keys.
+data. A value is lost when the inverse conversion does not give back the
+original value. Lost values block the default mode. `force` sets them to NULL;
+`backup` also keeps the originals in `<column>_bck`. `serial` means 64-bit BIGSERIAL; `serial4` declares 32-bit sequence-backed keys.
 See [serial widths and conversion limits](known_limits.md).
 
 ## SQLite

@@ -163,11 +163,12 @@ class TestCommandGates:
         )
 
     def test_dtype_change_generated_with_full_capabilities(self):
+        # I -> T needs no data read; TYPE_CONVERSIONS pairs count lost values on the database.
         migrator = _migrator(PgWriter.CAPABILITIES)
         migrator.commands = nested_defaultdict()
         migrator.changed_column(
-            item=self._column_item(), changed_attribute='dtype',
-            oldvalue='I', newvalue='L',
+            item=dict(self._column_item(), attributes={'dtype': 'T'}), changed_attribute='dtype',
+            oldvalue='I', newvalue='T',
         )
         assert len(migrator.commands) > 0
         assert migrator.warnings == []

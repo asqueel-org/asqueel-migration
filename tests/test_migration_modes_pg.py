@@ -3,10 +3,11 @@ extensions.
 
 Ported from the legacy ``BaseGnrSqlMigration_DefaultException`` /
 ``_ForceMode`` / ``_BackupMode`` / ``_Extension`` classes. Real data is
-inserted and verified after conversion (invalid values -> NULL in force
-mode; originals preserved in ``col__{dtype}`` backup columns in backup
-mode). The incompatible-conversion exception is the package
-``SqlMigrationError`` (legacy raised ``GnrSqlException``).
+inserted and verified after conversion. A value is lost when the inverse
+conversion does not give back the original value. Lost values block the
+default mode, become NULL with force, and become NULL with backup while
+``<column>_bck`` keeps the originals. These oracles replace the legacy
+``col__{dtype}`` backup SQL.
 """
 
 import pytest
@@ -53,11 +54,12 @@ class TestMigrationDefaultException(BaseMigrationTest):
         tbl = pkg.table('exception_test', pkey='id')
         tbl.column('text_col', dtype='D')  # 'not a date' cannot become a date
         self.startup()
-        with pytest.raises(SqlMigrationError) as excinfo:
-            self.migrator.prepareMigrationCommands()
-        # Exception message suggests both --force and --backup options
-        assert '--force' in str(excinfo.value)
-        assert '--backup' in str(excinfo.value)
+        self.migrator.prepareMigrationCommands()
+        assert self.migrator.getChanges() == ''
+        assert [change['capability'] for change in self.migrator.skipped] == ['lossless_column_conversion']
+        assert 'conversion would lose values' in self.migrator.skipped[0]['warning']
+        with pytest.raises(SqlMigrationError):
+            self.migrator.applyChanges()
 
     def test_exception_04_empty_column_converts(self):
         """Incompatible conversion on an EMPTY column proceeds."""
@@ -110,7 +112,8 @@ class TestMigrationForceMode(BaseMigrationTest):
         tbl = pkg.table('force_only_test', pkey='id')
         tbl.column('text_col', dtype='D')
         check_value = '''ALTER TABLE "delta"."delta_force_only_test"
-ALTER COLUMN "text_col" TYPE date USING CASE WHEN "text_col" IS NULL THEN NULL WHEN "text_col" ~ \'^[0-9]{4}-[0-9]{2}-[0-9]{2}\' THEN "text_col"::date ELSE NULL END;'''
+ALTER COLUMN "text_col" TYPE date USING CASE WHEN (CASE WHEN "text_col" IS NULL THEN NULL WHEN "text_col" ~ \'^[0-9]{4}-[0-9]{2}-[0-9]{2}\' THEN "text_col"::date ELSE NULL END)::text IS NOT DISTINCT FROM "text_col" THEN CASE WHEN "text_col" IS NULL THEN NULL WHEN "text_col" ~ \'^[0-9]{4}-[0-9]{2}-[0-9]{2}\' THEN "text_col"::date ELSE NULL END END;
+DO $asq$ BEGIN IF (SELECT count(*) FROM "delta"."delta_force_only_test" WHERE "text_col" IS NULL) <> 1 THEN RAISE EXCEPTION \'lost value count changed for delta.delta_force_only_test (text_col)\'; END IF; END $asq$;'''
         self.startup()
         self.migrator.prepareMigrationCommands()
         changes = self.migrator.getChanges()
@@ -142,7 +145,8 @@ ALTER COLUMN "text_col" TYPE date USING CASE WHEN "text_col" IS NULL THEN NULL W
 
         tbl.column('int_col', dtype='I')
         check_value = '''ALTER TABLE "delta"."delta_force_only_test"
-ALTER COLUMN "int_col" TYPE integer USING CASE WHEN "int_col" IS NULL THEN NULL WHEN "int_col" ~ \'^-?[0-9]+$\' THEN "int_col"::integer ELSE NULL END;'''
+ALTER COLUMN "int_col" TYPE integer USING CASE WHEN (CASE WHEN "int_col" IS NULL THEN NULL WHEN "int_col" ~ \'^-?[0-9]+$\' THEN "int_col"::integer ELSE NULL END)::text IS NOT DISTINCT FROM "int_col" THEN CASE WHEN "int_col" IS NULL THEN NULL WHEN "int_col" ~ \'^-?[0-9]+$\' THEN "int_col"::integer ELSE NULL END END;
+DO $asq$ BEGIN IF (SELECT count(*) FROM "delta"."delta_force_only_test" WHERE "int_col" IS NULL) <> 1 THEN RAISE EXCEPTION \'lost value count changed for delta.delta_force_only_test (int_col)\'; END IF; END $asq$;'''
         self.new_migrator()
         self.startup()
         self.migrator.prepareMigrationCommands()
@@ -161,7 +165,7 @@ ALTER COLUMN "int_col" TYPE integer USING CASE WHEN "int_col" IS NULL THEN NULL 
 @pytest.mark.postgresql
 @pytest.mark.usefixtures('migration_env')
 class TestMigrationBackupMode(BaseMigrationTest):
-    """Backup mode: conversions create ``col__{dtype}`` backup columns."""
+    """Backup mode: a conversion with lost values creates a ``<column>_bck`` column."""
 
     dbname = 'test_gnrsqlmigration_backup'
     migrator_kwargs = {'removeDisabled': False, 'backup': True}
@@ -189,10 +193,12 @@ class TestMigrationBackupMode(BaseMigrationTest):
         pkg = self.src.package('beta')
         tbl = pkg.table('backup_test', pkey='id')
         tbl.column('text_col', dtype='D')
-        check_value = '''ALTER TABLE "beta"."beta_backup_test" ADD COLUMN "text_col__T" text;
-UPDATE "beta"."beta_backup_test" SET "text_col__T" = "text_col"::text;
+        check_value = '''ALTER TABLE "beta"."beta_backup_test" ADD COLUMN "text_col_bck" text;
+UPDATE "beta"."beta_backup_test" SET "text_col_bck" = "text_col";
+COMMENT ON COLUMN "beta"."beta_backup_test"."text_col_bck" IS \'asqueel:conversion-backup\';
 ALTER TABLE "beta"."beta_backup_test"
-ALTER COLUMN "text_col" TYPE date USING CASE WHEN "text_col" IS NULL THEN NULL WHEN "text_col" ~ \'^[0-9]{4}-[0-9]{2}-[0-9]{2}\' THEN "text_col"::date ELSE NULL END;'''
+ALTER COLUMN "text_col" TYPE date USING CASE WHEN (CASE WHEN "text_col" IS NULL THEN NULL WHEN "text_col" ~ \'^[0-9]{4}-[0-9]{2}-[0-9]{2}\' THEN "text_col"::date ELSE NULL END)::text IS NOT DISTINCT FROM "text_col" THEN CASE WHEN "text_col" IS NULL THEN NULL WHEN "text_col" ~ \'^[0-9]{4}-[0-9]{2}-[0-9]{2}\' THEN "text_col"::date ELSE NULL END END;
+DO $asq$ BEGIN IF (SELECT count(*) FROM "beta"."beta_backup_test" WHERE "text_col_bck" IS NOT NULL AND "text_col" IS NULL) <> 1 THEN RAISE EXCEPTION \'lost value count changed for beta.beta_backup_test (text_col)\'; END IF; END $asq$;'''
         self.startup()
         self.migrator.prepareMigrationCommands()
         changes = self.migrator.getChanges()
@@ -201,7 +207,7 @@ ALTER COLUMN "text_col" TYPE date USING CASE WHEN "text_col" IS NULL THEN NULL W
         self.db.closeConnection()
         # Verify: backup column has original data, converted column NULL/date
         result = self.db.execute(
-            'SELECT text_col, "text_col__T" FROM beta.beta_backup_test ORDER BY id'
+            'SELECT text_col, "text_col_bck" FROM beta.beta_backup_test ORDER BY id'
         ).fetchall()
         assert result[0][0] is None  # 'not a date' -> NULL
         assert result[0][1] == 'not a date'  # backup has original
@@ -214,7 +220,7 @@ ALTER COLUMN "text_col" TYPE date USING CASE WHEN "text_col" IS NULL THEN NULL W
         pkg = self.src.package('beta')
         tbl = pkg.table('backup_test', pkey='id')
         tbl.column('int_source')
-        # skip_recheck: the text_col__T backup column exists only in the DB
+        # skip_recheck: the text_col_bck backup column exists only in the DB
         self.checkChanges(apply_only=True)
         self.db.closeConnection()
         # Insert invalid integer data
@@ -227,10 +233,12 @@ ALTER COLUMN "text_col" TYPE date USING CASE WHEN "text_col" IS NULL THEN NULL W
         pkg = self.src.package('beta')
         tbl = pkg.table('backup_test', pkey='id')
         tbl.column('int_source', dtype='I')
-        check_value = '''ALTER TABLE "beta"."beta_backup_test" ADD COLUMN "int_source__T" text;
-UPDATE "beta"."beta_backup_test" SET "int_source__T" = "int_source"::text;
+        check_value = '''ALTER TABLE "beta"."beta_backup_test" ADD COLUMN "int_source_bck" text;
+UPDATE "beta"."beta_backup_test" SET "int_source_bck" = "int_source";
+COMMENT ON COLUMN "beta"."beta_backup_test"."int_source_bck" IS \'asqueel:conversion-backup\';
 ALTER TABLE "beta"."beta_backup_test"
-ALTER COLUMN "int_source" TYPE integer USING CASE WHEN "int_source" IS NULL THEN NULL WHEN "int_source" ~ \'^-?[0-9]+$\' THEN "int_source"::integer ELSE NULL END;'''
+ALTER COLUMN "int_source" TYPE integer USING CASE WHEN (CASE WHEN "int_source" IS NULL THEN NULL WHEN "int_source" ~ \'^-?[0-9]+$\' THEN "int_source"::integer ELSE NULL END)::text IS NOT DISTINCT FROM "int_source" THEN CASE WHEN "int_source" IS NULL THEN NULL WHEN "int_source" ~ \'^-?[0-9]+$\' THEN "int_source"::integer ELSE NULL END END;
+DO $asq$ BEGIN IF (SELECT count(*) FROM "beta"."beta_backup_test" WHERE "int_source_bck" IS NOT NULL AND "int_source" IS NULL) <> 1 THEN RAISE EXCEPTION \'lost value count changed for beta.beta_backup_test (int_source)\'; END IF; END $asq$;'''
         self.startup()
         self.migrator.prepareMigrationCommands()
         changes = self.migrator.getChanges()
@@ -239,7 +247,7 @@ ALTER COLUMN "int_source" TYPE integer USING CASE WHEN "int_source" IS NULL THEN
         self.db.closeConnection()
         # Verify: backup column has original data
         result = self.db.execute(
-            'SELECT int_source, "int_source__T" FROM beta.beta_backup_test ORDER BY id'
+            'SELECT int_source, "int_source_bck" FROM beta.beta_backup_test ORDER BY id'
         ).fetchall()
         assert result[0][0] is None  # 'invalid' -> NULL
         assert result[0][1] == 'invalid'  # backup has original
@@ -259,9 +267,8 @@ ALTER COLUMN "int_source" TYPE integer USING CASE WHEN "int_source" IS NULL THEN
         pkg = self.src.package('beta')
         tbl = pkg.table('backup_test', pkey='id')
         tbl.column('bool_source', dtype='B')
-        check_value = '''ALTER TABLE "beta"."beta_backup_test" ADD COLUMN "bool_source__T" text;
-UPDATE "beta"."beta_backup_test" SET "bool_source__T" = "bool_source"::text;
-ALTER TABLE "beta"."beta_backup_test"
+        # The column has only NULL values: nothing is lost, so no backup column.
+        check_value = '''ALTER TABLE "beta"."beta_backup_test"
 ALTER COLUMN "bool_source" TYPE boolean USING CASE WHEN "bool_source" IS NULL THEN NULL WHEN LOWER("bool_source") IN (\'true\', \'t\', \'yes\', \'y\', \'1\') THEN TRUE WHEN LOWER("bool_source") IN (\'false\', \'f\', \'no\', \'n\', \'0\', \'\') THEN FALSE ELSE NULL END;'''
         # skip_recheck because backup columns are intentionally not in the model
         self.checkChanges(check_value, skip_recheck=True)

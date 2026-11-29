@@ -45,7 +45,9 @@ becomes NULL. Pass `backup=True` to also keep every original value in
 `<column>_bck` when at least one row fails. A lost value is never rounded.
 A NOT NULL destination or a backup name collision blocks the operation.
 The backup keeps its original SQLite type and remains protected from automatic
-column removal. Temporary storage scales with table size. Tables without
+column removal. PostgreSQL applies the same rule with `ALTER COLUMN ... USING`
+and marks its backup column with the comment `asqueel:conversion-backup`.
+A size change without a dtype change does not check for lost values. Temporary storage scales with table size. Tables without
 an accessible rowid, generated columns, SQL comments in the definition and
 temporary triggers on the table require an explicit migration.
 
