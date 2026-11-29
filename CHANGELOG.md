@@ -1,6 +1,68 @@
 # Changelog
 
-## 0.3.5 — unreleased
+All notable changes to asqueel-migration are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.4.0] — 2026-11-29
+
+### Changed
+
+- **Breaking (PostgreSQL `force` and `backup`):** a column type change follows
+  the conversion loss rule. A value is lost when the inverse conversion does not
+  give back the original value: `'0042'` and `42.50` to integer both lose a value.
+  - Default mode: a lossy change is the skipped change `lossless_column_conversion`,
+    and apply refuses it. Before, planning raised `SqlMigrationError`, and
+    `numeric` to `integer` rounded with no block.
+  - `force`: each lost value becomes NULL. A value is never rounded.
+  - `backup`: as `force`, and `<column>_bck` keeps the original values with the
+    original type. The column exists only when a value is lost. Before, the
+    backup was the text column `<column>__<dtype>`, always created.
+
+  Whoever upgrades must expect NULL instead of rounded values with `force`, and
+  read backups from `<column>_bck` instead of `<column>__<dtype>`.
+- PostgreSQL: a conversion with no lost value runs in every mode, also on a
+  populated column. Before, the default mode blocked every `USING` conversion.
+- PostgreSQL: a size-only change follows the same rule. `numeric(10,2)` to
+  `numeric(10,0)` with 42.50 and `varchar(10)` to `varchar(3)` with `'abcdef'`
+  each lose a value. A widening or an exact shrink keeps the plain `ALTER TYPE`.
+- A NOT NULL column or a used backup name blocks a lossy change. Automatic
+  column removal keeps a `<column>_bck` column (comment `asqueel:conversion-backup`).
+- The DDL unit checks the planned count of lost values before commit.
+  `verifyConversionBackups()` reads no data.
+- MySQL and SQL Server: a dtype change with no supported conversion, or a size
+  reduction, on a populated column is the skipped change `alter_column_type`.
+  Before, planning raised `SqlMigrationError`. An empty column changes as before.
+
+### Added
+
+- SQLite column type conversion among text (T/A/C), integer (I/L), real (R) and
+  numeric (N), on ordinary columns that are not primary key columns. It follows
+  the conversion loss rule, with `force` and `backup` as on PostgreSQL.
+- The SQLite conversion rebuilds the table with short statements under
+  `BEGIN IMMEDIATE`. It keeps `sqlite_sequence`, indexes and triggers, and runs
+  `foreign_key_check` on every attached file before commit.
+- DuckDB backend: `DuckdbDatabase`, `database_for('duckdb', ...)` and the extra
+  `asqueel-migration[duckdb]` (`duckdb>=2.0`, Python 3.11 or later). It reads the
+  catalog, creates tables and applies additive changes. Type changes follow the
+  conversion loss rule.
+- DuckDB `serial` is `BIGINT` with a sequence. The migration creates the sequence
+  before the column, drops it after the column and reads it back as `serial`.
+- `MysqlReader` reads `smallint`, `mediumint`, `tinytext`, `binary`, `varbinary`,
+  `tinyblob` and `mediumblob` with their dtype. `MssqlReader` reads `varchar`,
+  `char`, `smallint`, `tinyint`, `real`, `datetime`, `smalldatetime`, `binary`
+  and `image` with their dtype. Before, all of them were read as `T`.
+
+### Fixed
+
+- PostgreSQL: a size change together with a dtype change no longer emits its own
+  `ALTER TYPE`.
+- SQLite: scripts are split with `sqlite3.complete_statement`, so trigger bodies
+  with semicolons stay whole.
+
+## [0.3.5] — 2026-10-23
 
 - Read generated columns: `SqliteReader` uses `PRAGMA table_xinfo` and takes the
   expression from the stored CREATE TABLE text; `PgReader` reads
@@ -22,14 +84,14 @@
   GenroPy implementation name (`postgres`, `postgres3`, `sqlite`, `mysql`, `mssql`;
   `name:module` accepted).
 
-## 0.3.1 — 2026-10-20
+## [0.3.1] — 2026-10-20
 
 - Fix a deadlock of `verifyConversionBackups()` on PostgreSQL: the backup-column
   read is committed before the `DROP COLUMN`, which runs on a separate
   connection. The report keeps its shape; a failed verification still stores
   the error text in `error`.
 
-## 0.3.0 — 2026-10-19
+## [0.3.0] — 2026-10-19
 
 - **Breaking (SQLite):** attached schemas use `<folder of the main file>/<schema>.db`,
   as the GenroPy legacy SQLite adapter. The 0.2 layout `<stem>_<schema>.db` is no
@@ -42,7 +104,7 @@
   `timestamp without time zone`) as the same dtype: tables written by 0.2 show
   no differences after the upgrade.
 
-## 0.2.3 — 2026-10-18
+## [0.2.3] — 2026-10-18
 
 - Create SQLite foreign keys with `DEFERRABLE` / `INITIALLY DEFERRED` on new
   tables, following the PostgreSQL writer: `initially_deferred` applies only
@@ -52,7 +114,7 @@
   and column-constraint form, so a deferred FK converges on the next plan.
   Changing the deferral of an existing FK remains a gated table rebuild.
 
-## 0.2.2 — 2026-10-15
+## [0.2.2] — 2026-10-15
 
 - Remove column UNIQUE using the actual constraint and index names from the
   database catalog, following GenroPy #1425. Qualify standalone index drops by
@@ -79,7 +141,7 @@
   (#4, #5).
 - Publish a dialect matrix, known limits and current milestone status (#2).
 
-## 0.2.1 — 2026-10-12
+## [0.2.1] — 2026-10-12
 
 - Use the connection's database name for creation even when the desired
   structure carries a different model label.
@@ -93,7 +155,7 @@
   capabilities, and include the development typing dependencies needed for a
   clean mypy run without suppressing import diagnostics.
 
-## 0.2.0 — 2026-10-12
+## [0.2.0] — 2026-10-12
 
 - Move the Kajenn HTTP/MCP application to the separate
   `asqueel-dbmanager` distribution. The `app` extra and
@@ -113,12 +175,12 @@
   generated SQL. SQLite schema attachment also handles quoted aliases and paths
   containing apostrophes (#16).
 
-## 0.1.2
+## [0.1.2]
 
 - Rename the distribution, Python package and CLI to Asqueel Migration.
 - Retain all fixes from 0.1.1; prepare GitHub Trusted Publishing for the new name.
 
-## 0.1.1 — 2026-09-29
+## [0.1.1] — 2026-09-29
 
 - Preserve added and changed columns before primary-key rebuilds, retaining
   dialect-specific SQL assembly (#10, #12; legacy genropy/genropy#1194).
@@ -127,7 +189,7 @@
 - Align regression coverage with legacy develop, including varchar widening
   on primary-key columns, and document intentional test exclusions.
 
-## 0.1.0 — 2026-09-29
+## [0.1.0] — 2026-09-29
 
 First public Alpha release.
 
