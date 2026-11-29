@@ -33,11 +33,12 @@ finds residual changes. Replan and review before retrying after a failure.
 the main file is created with the database. The 0.2 layout `<stem>_<schema>.db`
 is not read. Temporary/in-memory layouts are not part of the file-based facade contract.
 
-SQLite 3.38+ with JSON supports lossless conversions among text (T/A/C),
-integer (I/L), real (R) and numeric (N) on ordinary non-primary-key columns.
-Planning checks each stored value. Applying rebuilds the table under a write
-lock and verifies the stored copy, row identities and foreign keys before
-commit. A failure rolls back the whole DDL unit. For example, converting
+SQLite 3.37+ supports conversions among text (T/A/C), integer (I/L), real (R)
+and numeric (N) on ordinary non-primary-key columns. Planning checks each stored
+value. Applying rebuilds the table with short statements under a write lock:
+copy the rows, drop and create the table with the new declared types, insert
+the rows, restore `sqlite_sequence`, indexes and triggers. It verifies the row
+count, the lost values, the backup copies and the foreign keys before commit. A failure rolls back the whole DDL unit. For example, converting
 `'0042'` to INTEGER would discard its spelling and blocks the plan by default.
 A value is lost when the inverse conversion does not give back the original value.
 Pass `force=True` to both plan and apply to accept the loss: each lost value
