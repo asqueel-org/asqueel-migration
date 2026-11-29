@@ -32,9 +32,30 @@ All notable changes to asqueel-migration are recorded here. The format follows
   column removal keeps a `<column>_bck` column (comment `asqueel:conversion-backup`).
 - The DDL unit checks the planned count of lost values before commit.
   `verifyConversionBackups()` reads no data.
-- MySQL and SQL Server: a dtype change with no supported conversion, or a size
-  reduction, on a populated column is the skipped change `alter_column_type`.
-  Before, planning raised `SqlMigrationError`. An empty column changes as before.
+- **Breaking (MySQL and SQL Server type and size changes):** a dtype change or
+  a size reduction follows the conversion loss rule, with `force` and `backup`
+  as on PostgreSQL. Before, planning raised `SqlMigrationError`. The type change
+  repeats the nullability and the default of the column. MySQL commits each DDL
+  statement: the lost value check runs before any value changes, and the plan
+  shows a warning. On a dialect without a backup marker comment, automatic
+  column removal keeps `<column>_bck` while `<column>` exists.
+  - A pair with no conversion (SQL Server: date and time, temporal and numeric)
+    is the skipped change `alter_column_type` on a populated column. An empty
+    column changes as before.
+  - SQL Server: a type change on a column that an index, a foreign key or a
+    CHECK constraint uses is the skipped change `alter_column_type`. A longer
+    text column is the exception.
+- **Breaking (`allow_removals`):** the migration also drops the tables, indexes
+  and foreign keys that the desired structure does not have. Before, it dropped
+  only columns. Foreign keys go first and tables last; no drop uses CASCADE.
+  MySQL drops the index that it created for a dropped foreign key. SQLite and
+  DuckDB cannot drop a foreign key: the removal, and the removal of a table that
+  a kept table references, is the skipped change `drop_constraint`.
+- An `N` column without size is `numeric(38,10)` on MySQL, SQL Server and
+  DuckDB. Their bare numeric type rounds (`(10,0)`, `(18,0)`, `(18,3)`), and a
+  value is never rounded. An existing MySQL or SQL Server column created without
+  size widens to `(38,10)` without loss. PostgreSQL and SQLite keep a bare
+  `numeric`.
 
 ### Added
 
@@ -49,7 +70,8 @@ All notable changes to asqueel-migration are recorded here. The format follows
   catalog, creates tables and applies additive changes. Type changes follow the
   conversion loss rule.
 - DuckDB `serial` is `BIGINT` with a sequence. The migration creates the sequence
-  before the column, drops it after the column and reads it back as `serial`.
+  before the column, drops it after the column or the table, and reads it back
+  as `serial`.
 - `MysqlReader` reads `smallint`, `mediumint`, `tinytext`, `binary`, `varbinary`,
   `tinyblob` and `mediumblob` with their dtype. `MssqlReader` reads `varchar`,
   `char`, `smallint`, `tinyint`, `real`, `datetime`, `smalldatetime`, `binary`
@@ -57,6 +79,8 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ### Fixed
 
+- SQL Server: an `N` column without size converges and keeps its decimals
+  (asqueel-migration#34). MySQL had the same defect.
 - PostgreSQL: a size change together with a dtype change no longer emits its own
   `ALTER TYPE`.
 - SQLite: scripts are split with `sqlite3.complete_statement`, so trigger bodies
