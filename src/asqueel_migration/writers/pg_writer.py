@@ -166,7 +166,7 @@ class PgWriter(BaseWriter):
         'foreign_keys', 'table_constraints', 'fk_deferrable',
         'index_where', 'index_method', 'index_tablespace',
         'index_with_options', 'alter_column_type', 'drop_constraint',
-        'add_constraint',
+        'add_constraint', 'conversion_loss_rule',
     })
 
     def __init__(self, connection_params=None):

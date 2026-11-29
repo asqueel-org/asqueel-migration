@@ -1,15 +1,18 @@
 """Service options (force, backup, ignore_constraint_name), backup report and facade factory."""
 
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 
 from asqueel_migration import (
     JsonStructureProducer,
+    MigrationExecutionError,
     MssqlDatabase,
     MysqlDatabase,
     PgDatabase,
     SqliteDatabase,
+    SqlMigrator,
     UnsupportedMigration,
     apply_migration,
     database_for,
@@ -76,13 +79,13 @@ def filled(db):
 @pytest.mark.postgresql
 def test_filled_conversion_requires_force(pg_database):
     filled(pg_database)
-    with pytest.raises(SqlMigrationError):
-        plan_migration(pg_database, model('DH'))
-    forced = plan_migration(pg_database, model('DH'), force=True)
-    assert forced['plan_id'] != plan_migration(pg_database, model('DH'), backup=True)['plan_id']
-    result = apply_migration(pg_database, model('DH'), expected_plan=forced['plan_id'], force=True)
+    plan = plan_migration(pg_database, model('D'))
+    assert [change['capability'] for change in plan['skipped_changes']] == ['lossless_column_conversion']
+    forced = plan_migration(pg_database, model('D'), force=True)
+    assert forced['plan_id'] != plan_migration(pg_database, model('D'), backup=True)['plan_id']
+    result = apply_migration(pg_database, model('D'), expected_plan=forced['plan_id'], force=True)
     assert result['verified'] and result['backups'] == {}
-    rows = pg_database.execute('SELECT id, happened::date::text FROM alfa.event ORDER BY id').fetchall()
+    rows = pg_database.execute('SELECT id, happened::text FROM alfa.event ORDER BY id').fetchall()
     assert rows == [(1, '2026-01-02'), (2, None)]
 
 
@@ -90,7 +93,7 @@ def test_filled_conversion_requires_force(pg_database):
 @pytest.mark.parametrize('allow_removals', [False, True])
 def test_backup_report_keeps_lost_values(pg_database, allow_removals):
     filled(pg_database)
-    result = migrate(pg_database, model('DH'), backup=True, allow_removals=allow_removals)
+    result = migrate(pg_database, model('D'), backup=True, allow_removals=allow_removals)
     report = result['backups']['alfa.event.happened']
     assert report['lost_values'] == 1
     # The comparison after apply runs without removals: it would drop the backup column.
@@ -104,8 +107,13 @@ def test_backup_report_keeps_lost_values(pg_database, allow_removals):
 def test_backup_report_is_empty_without_loss(pg_database):
     migrate(pg_database, model('T'))
     pg_database.adapter.execute("INSERT INTO alfa.event (id, happened) VALUES (1, '2026-01-02')")
-    result = migrate(pg_database, model('DH'), backup=True)
+    result = migrate(pg_database, model('D'), backup=True)
     assert result['backups'] == {} and result['verified']
+    columns = pg_database.execute("SELECT column_name FROM information_schema.columns "
+                                  "WHERE table_schema = 'alfa' AND table_name = 'event' "
+                                  "ORDER BY column_name").fetchall()
+    pg_database.commit()
+    assert columns == [('happened',), ('id',)]
 
 
 @pytest.mark.postgresql
@@ -154,3 +162,142 @@ def test_sqlite_ignore_constraint_name(sqlite_database):
     names = sqlite_database.execute("SELECT name FROM alfa.sqlite_master WHERE type = 'index' "
                                     "AND name NOT LIKE 'sqlite_autoindex%'").fetchall()
     assert names == [('event_happened',)]
+
+
+def pg_value(db, column='happened'):
+    row = db.execute(f'SELECT {column} FROM alfa.event WHERE id = 1').fetchone()
+    db.commit()
+    return row[0]
+
+
+def pg_columns(db):
+    rows = db.execute("SELECT column_name, data_type, col_description('alfa.event'::regclass, ordinal_position) "
+                      "FROM information_schema.columns WHERE table_schema = 'alfa' AND table_name = 'event' "
+                      "ORDER BY ordinal_position").fetchall()
+    db.commit()
+    return rows
+
+
+def numeric_model(dtype):
+    structure = model(dtype)
+    if dtype == 'N':
+        structure['root']['schemas']['alfa']['tables']['event']['columns']['happened']['attributes']['size'] = '10,2'
+    return structure
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize('options', [{}, {'force': True}, {'backup': True}])
+def test_pg_exact_cast_converts_in_every_mode(pg_database, options):
+    migrate(pg_database, model('T'))
+    pg_database.adapter.execute("INSERT INTO alfa.event (id, happened) VALUES (1, '42')")
+    result = migrate(pg_database, model('I'), **options)
+    assert result['verified'] and result['backups'] == {}
+    assert pg_value(pg_database) == 42
+    assert [name for name, _, _ in pg_columns(pg_database)] == ['id', 'happened']
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize(('source', 'value', 'target'), [
+    ('N', '42.50', 'I'),
+    ('T', "'0042'", 'I'),
+    ('T', "'abc'", 'I'),
+])
+def test_pg_lost_value_blocks_by_default(pg_database, source, value, target):
+    migrate(pg_database, numeric_model(source))
+    pg_database.adapter.execute(f'INSERT INTO alfa.event (id, happened) VALUES (1, {value})')
+    plan = plan_migration(pg_database, numeric_model(target))
+    assert [change['capability'] for change in plan['skipped_changes']] == ['lossless_column_conversion']
+    assert 'conversion would lose values' in plan['skipped'][0]
+    assert plan['sql'] == ''
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize(('source', 'value', 'target', 'original', 'backup_type'), [
+    ('N', '42.50', 'I', Decimal('42.50'), 'numeric'),
+    ('T', "'0042'", 'I', '0042', 'text'),
+    ('T', "'abc'", 'I', 'abc', 'text'),
+])
+def test_pg_lost_value_becomes_null_with_force_and_backup(pg_database, source, value, target,
+                                                           original, backup_type):
+    migrate(pg_database, numeric_model(source))
+    pg_database.adapter.execute(f'INSERT INTO alfa.event (id, happened) VALUES (1, {value}), (2, NULL)')
+    forced = migrate(pg_database, numeric_model(target), force=True)
+    assert forced['verified'] and forced['backups'] == {}
+    assert pg_value(pg_database) is None
+    assert [name for name, _, _ in pg_columns(pg_database)] == ['id', 'happened']
+
+    migrate(pg_database, numeric_model(source))
+    pg_database.adapter.execute(f'UPDATE alfa.event SET happened = {value} WHERE id = 1')
+    result = migrate(pg_database, numeric_model(target), backup=True, allow_removals=True)
+    assert result['verified']
+    report = result['backups']['alfa.event.happened']
+    assert (report['lost_values'], report['backup_column']) == (1, 'happened_bck')
+    assert pg_value(pg_database) is None
+    assert pg_value(pg_database, 'happened_bck') == original
+    assert pg_columns(pg_database)[-1] == ('happened_bck', backup_type, 'asqueel:conversion-backup')
+    assert plan_migration(pg_database, numeric_model(target), allow_removals=True)['empty']
+
+
+@pytest.mark.postgresql
+def test_pg_lossy_conversion_blocks_on_not_null_and_backup_name_collision(pg_database):
+    migrate(pg_database, model('T'))
+    pg_database.adapter.execute("INSERT INTO alfa.event (id, happened) VALUES (1, '0042')")
+    pg_database.adapter.execute('ALTER TABLE alfa.event ADD COLUMN happened_bck text')
+    plan = plan_migration(pg_database, model('I'), backup=True)
+    assert 'happened: backup column name already in use' in plan['skipped'][0]
+    pg_database.adapter.execute('ALTER TABLE alfa.event DROP COLUMN happened_bck')
+    desired = model('I')
+    desired['root']['schemas']['alfa']['tables']['event']['columns']['happened']['attributes']['notnull'] = True
+    plan = plan_migration(pg_database, desired, force=True)
+    assert any('NOT NULL prevents replacing incompatible values' in warning for warning in plan['skipped'])
+
+
+@pytest.mark.postgresql
+def test_pg_loss_count_change_after_planning_rolls_back(pg_database):
+    migrate(pg_database, model('T'))
+    pg_database.adapter.execute("INSERT INTO alfa.event (id, happened) VALUES (1, '0042'), (2, '2')")
+    migrator = SqlMigrator(pg_database, structure=model('I'), backup=True)
+    migrator.prepareMigrationCommands()
+    assert 'happened_bck' in migrator.getChanges()
+    pg_database.adapter.execute("UPDATE alfa.event SET happened = '002' WHERE id = 2")
+    with pytest.raises(MigrationExecutionError) as error:
+        migrator.applyChanges()
+    assert error.value.rolled_back
+    assert [name for name, _, _ in pg_columns(pg_database)] == ['id', 'happened']
+    assert plan_migration(pg_database, model('T'))['empty']
+
+
+def sized_model(dtype, size):
+    structure = model(dtype)
+    structure['root']['schemas']['alfa']['tables']['event']['columns']['happened']['attributes']['size'] = size
+    return structure
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize(('dtype', 'before', 'after', 'value', 'original'), [
+    ('N', '10,2', '10,0', '42.50', Decimal('42.50')),
+    ('A', '0:10', '0:3', "'abcdef'", 'abcdef'),
+])
+def test_pg_size_only_change_follows_the_loss_rule(pg_database, dtype, before, after, value, original):
+    migrate(pg_database, sized_model(dtype, before))
+    pg_database.adapter.execute(f'INSERT INTO alfa.event (id, happened) VALUES (1, {value})')
+    plan = plan_migration(pg_database, sized_model(dtype, after))
+    assert [change['capability'] for change in plan['skipped_changes']] == ['lossless_column_conversion']
+    assert plan['sql'] == ''
+
+    result = migrate(pg_database, sized_model(dtype, after), backup=True)
+    assert result['verified']
+    assert result['backups']['alfa.event.happened']['lost_values'] == 1
+    assert pg_value(pg_database) is None
+    assert pg_value(pg_database, 'happened_bck') == original
+
+
+@pytest.mark.postgresql
+def test_pg_size_only_widening_and_exact_shrink_keep_the_plain_alter(pg_database):
+    migrate(pg_database, sized_model('N', '10,2'))
+    pg_database.adapter.execute('INSERT INTO alfa.event (id, happened) VALUES (1, 42.00)')
+    plan = plan_migration(pg_database, sized_model('N', '12,2'))
+    assert plan['sql'].strip().endswith('ALTER COLUMN "happened" TYPE numeric(12,2);')
+    result = migrate(pg_database, sized_model('N', '10,0'))
+    assert result['verified'] and result['backups'] == {}
+    assert pg_value(pg_database) == Decimal('42')

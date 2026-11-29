@@ -50,6 +50,18 @@ columns use the GenroPy legacy names (`character varying`, `character`,
 are read as the same dtypes. Legacy `TIMESTAMP` is recognized as `DH`; this does not imply arbitrary type aliases are
 interchangeable. SQLite integer primary keys should use `I`, not `serial`.
 
+## PostgreSQL type and size conversions
+
+Planning counts the values that a dtype or size change would lose. A value is
+lost when the inverse conversion does not give back the original value:
+`'0042'` to integer, `42.50` to `numeric(10,0)` and `'abcdef'` to
+`varchar(3)` each lose a value. A change without lost values runs in every
+mode. Lost values block the default mode. `force=True` sets each lost value to
+NULL. `backup=True` also keeps the original values, with their type, in
+`<column>_bck`, marked with the comment `asqueel:conversion-backup`. A NOT NULL
+column or a used backup name blocks the change. Text to timestamp counts a
+non-canonical spelling, such as `'2024-01-01'`, as a loss.
+
 ## PostgreSQL SERIAL4 and SERIAL8
 
 `dtype="serial"` continues to mean BIGSERIAL/SERIAL8. The development branch

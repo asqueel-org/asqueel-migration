@@ -35,6 +35,11 @@ ORM-independent library. It is not a missing migration-engine regression.
 
 ## Intentional adaptations
 
+The force and backup oracles in `tests/test_migration_modes_pg.py` no longer
+match the legacy SQL. A value is lost when the inverse conversion does not give
+back the original value. The backup column is `<column>_bck` with the original
+type, created only on loss, instead of the legacy text column `<column>__<dtype>`.
+
 The fixtures replace the legacy ORM with a small producer that injects the
 normalized structure. Identifier quoting in older index oracles reflects the
 package's physical-name fixes (#8/#9). Legacy error handling is represented
