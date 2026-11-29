@@ -43,7 +43,7 @@ See [serial widths and conversion limits](known_limits.md).
 | Database | File existence | File creation | — | — |
 | Schema | `main` or attached file | `main` already exists; other schemas attach files | — | — |
 | Table | Yes | Yes | Add columns/indexes; selected index rebuilds | — |
-| Column | Declared types, defaults, nullability | Yes | Add; type/default/nullability changes unsupported | Opt-in, subject to SQLite restrictions |
+| Column | Declared types, defaults, nullability | Yes | Add; lossless text/numeric type changes on ordinary columns | Opt-in, subject to SQLite restrictions |
 | Primary key | Yes | With table | — | — |
 | Foreign key | Yes | With table, same schema | — | — |
 | Composite UNIQUE | Yes | With table | — | — |
@@ -58,7 +58,7 @@ and composite references round-trip. Cross-attached-file foreign keys
 are rejected by reviewed apply. `DEFERRABLE` and `INITIALLY DEFERRED` are
 created with the table and read back from the stored `CREATE TABLE` text. Constraint names are
 not recovered by SQLite PRAGMAs; use the default `ignore_constraint_name=True`.
-No automatic table rebuild is implemented. `TIMESTAMP` maps to `DH` without
+A transactional table rebuild implements lossless column type conversion. `TIMESTAMP` maps to `DH` without
 rewriting a legacy column. Use dtype `I` for SQLite integer primary keys.
 
 ## MySQL and SQL Server

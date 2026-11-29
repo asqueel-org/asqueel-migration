@@ -112,17 +112,29 @@ class SqliteAdapter(BaseAdapter):
         if borrowed is not None and borrowed.in_transaction:
             raise SqlMigrationError('Commit or rollback before applying a migration')
         connection = borrowed or self._connect_creating()
+        statements = self._split_statements(sql)
+        rebuild = any(stmt.startswith('CREATE TEMP TABLE "__asq_verify" (') for stmt in statements)
+        foreign_keys = connection.execute('PRAGMA foreign_keys').fetchone()[0]
         try:
-            # Python's sqlite3 does not implicitly open a transaction for DDL,
-            # so BEGIN must be explicit for the script to be rollback-safe.
-            connection.execute('BEGIN')
-            for statement in self._split_statements(sql):
+            if rebuild:
+                # Dropping a parent must never fire ON DELETE CASCADE while
+                # replacing its schema. Check every attached database before commit.
+                connection.execute('PRAGMA foreign_keys=OFF')
+            connection.execute('BEGIN IMMEDIATE' if rebuild else 'BEGIN')
+            for statement in statements:
                 connection.execute(statement)
+            if rebuild:
+                for _, schema, _ in connection.execute('PRAGMA database_list').fetchall():
+                    name = self.writer.quote_identifier(schema)
+                    if connection.execute(f'PRAGMA {name}.foreign_key_check').fetchone():
+                        raise SqlMigrationError(f'Foreign key violation after conversion in {schema}')
             connection.commit()
         except Exception:
             connection.rollback()
             raise
         finally:
+            if rebuild:
+                connection.execute(f'PRAGMA foreign_keys={int(foreign_keys)}')
             if borrowed is None:
                 connection.close()
 
@@ -138,13 +150,17 @@ class SqliteAdapter(BaseAdapter):
         the reader reclassifies back into the column ``unique`` attribute.
         """
         statements = []
-        for raw in sql.split(';'):
-            statement = raw.strip()
-            if not statement:
+        start = 0
+        for end, character in enumerate(sql):
+            if character != ';' or not sqlite3.complete_statement(sql[start:end + 1]):
                 continue
-            if statement.upper().startswith('ATTACH DATABASE'):
-                continue
-            statements.append(self._adapt_statement(statement))
+            statement = sql[start:end].strip()
+            start = end + 1
+            if statement and not statement.upper().startswith('ATTACH DATABASE'):
+                statements.append(self._adapt_statement(statement))
+        tail = sql[start:].strip()
+        if tail and not tail.upper().startswith('ATTACH DATABASE'):
+            statements.append(self._adapt_statement(tail))
         return statements
 
     def _adapt_statement(self, statement):
@@ -348,9 +364,9 @@ class SqliteDatabase(Database):
         if self._connection is None:
             self._connection = self._adapter.connect()
 
-    def execute(self, sql):
+    def execute(self, sql, parameters=()):
         self.startup()
-        return self._connection.execute(sql)
+        return self._connection.execute(sql, parameters)
 
     def commit(self):
         if self._connection is not None:

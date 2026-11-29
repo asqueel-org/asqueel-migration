@@ -83,6 +83,7 @@ may differ between ORM and DB but be semantically equivalent).
 import re
 
 from .exceptions import SqlMigrationError
+from .sqlite_conversion import AFFINITIES, BACKUP_DEFAULT
 from .structures import hashed_name
 
 # Marks a PostgreSQL backup column; automatic column removal keeps it.
@@ -478,6 +479,21 @@ class CommandBuilderMixin:
             oldvalue: Previous value in the DB.
             newvalue: New value from the ORM.
         """
+        if (changed_attribute in ('size', 'dtype')
+                and 'lossless_column_conversion' in self.db.adapter.capabilities):
+            schema, table, column = item['schema_name'], item['table_name'], item['entity_name']
+            actual = self.sqlStructure['root']['schemas'][schema]['tables'][table]
+            before = actual['columns'][column]['attributes']['dtype']
+            after = item['attributes']['dtype']
+            pkeys = (actual['attributes'].get('pkeys') or '').split(',')
+            if before in AFFINITIES and after in AFFINITIES and column not in pkeys:
+                changes = self.schema_tables(schema)[table].setdefault('sqlite_conversions', {})
+                changes[column] = {
+                    'name': column,
+                    'type': self.db.adapter.columnSqlType(after, item['attributes'].get('size')),
+                    'affinity': AFFINITIES[after],
+                }
+                return
         if changed_attribute in ('size', 'dtype') and self.unsupported(
             'alter_column_type',
             f"{changed_attribute} change on {item['schema_name']}."
@@ -1015,8 +1031,9 @@ class CommandBuilderMixin:
         Args:
             item: Column dictionary to remove.
         """
-        if (item['entity_name'].endswith('_bck')
-                and item['attributes'].get('comment') == BACKUP_COMMENT):
+        if item['entity_name'].endswith('_bck') and (
+                item['attributes'].get('sqldefault') == BACKUP_DEFAULT
+                or item['attributes'].get('comment') == BACKUP_COMMENT):
             return
         table_dict = self.schema_tables(item['schema_name'])[item['table_name']]
         entity_name = item['entity_name']

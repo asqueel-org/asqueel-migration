@@ -58,14 +58,15 @@ class SqliteWriter(BaseWriter):
     """SQL generator for SQLite.
 
     Emits ANSI double-quoted identifiers and the GenroPy legacy declared
-    types (see module docstring). No type conversions are supported.
+    types (see module docstring). Lossless conversions use the catalog-driven
+    table rebuild in sqlite_conversion.
     """
 
     TYPE_CONVERSIONS: dict[tuple[str, str], str | bool | None] = {}
 
     # Represent FKs and UNIQUE, but gate ALTER ADD/DROP separately.
     CAPABILITIES = frozenset({
-        'index_where', 'foreign_keys', 'inline_foreign_keys', 'unique_constraints',
+        'lossless_column_conversion', 'index_where', 'foreign_keys', 'inline_foreign_keys', 'unique_constraints',
         'fk_deferrable',
     })
 
