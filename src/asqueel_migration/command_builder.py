@@ -494,7 +494,11 @@ class CommandBuilderMixin:
                 item['table_name']]['columns'][column_name]['attributes']['dtype']
             after = item['attributes']['dtype']
             if before == after or (before, after) in getattr(self.db.adapter, 'TYPE_COMPATIBILITY', ()):
-                self._handle_size_change(item, columns_dict, column_name)
+                if 'conversion_loss_rule' in self.db.adapter.capabilities:
+                    # A shorter length or a smaller scale can lose values too.
+                    self._apply_type_conversion(item, table_dict, columns_dict, column_name, before, after)
+                else:
+                    self._handle_size_change(item, columns_dict, column_name)
 
         elif changed_attribute == 'dtype':
             self._handle_dtype_change(
@@ -708,7 +712,7 @@ class CommandBuilderMixin:
 
     def _apply_type_conversion(self, item, table_dict, columns_dict,
                                column_name, oldvalue, newvalue):
-        """Apply a type conversion supported by TYPE_CONVERSIONS.
+        """Apply a type conversion supported by TYPE_CONVERSIONS, or a size-only change.
 
         Planning counts the lost values. A value is lost when the inverse
         conversion does not give back the original value. Without lost
@@ -732,7 +736,8 @@ class CommandBuilderMixin:
             newvalue: New dtype.
         """
         adapter = self.db.adapter
-        conversion_def = adapter.TYPE_CONVERSIONS[(oldvalue, newvalue)]
+        # A size-only change has no entry: it is a plain cast to the new type.
+        conversion_def = adapter.TYPE_CONVERSIONS.get((oldvalue, newvalue))
         schema_name = item['schema_name']
         table_name = item['table_name']
         full_table = f'{adapter.adaptSqlName(schema_name)}.{adapter.adaptSqlName(table_name)}'
@@ -796,7 +801,8 @@ class CommandBuilderMixin:
             check = f'SELECT count(*) FROM {full_table} WHERE {backup} IS NOT NULL AND {column} IS NULL'
             expected = lost
             self._planned_backups[f'{schema_name}.{table_name}.{column_name}'] = {
-                'conversion': f'{oldvalue} -> {newvalue}',
+                'conversion': (f'{oldvalue} -> {newvalue}' if oldvalue != newvalue
+                               else f'{old_sql_type} -> {new_sql_type}'),
                 'lost_values': lost, 'backup_column': backup_column_name,
                 'message': f'{lost} value(s) preserved in {backup_column_name}',
             }

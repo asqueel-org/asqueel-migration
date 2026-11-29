@@ -265,3 +265,39 @@ def test_pg_loss_count_change_after_planning_rolls_back(pg_database):
     assert error.value.rolled_back
     assert [name for name, _, _ in pg_columns(pg_database)] == ['id', 'happened']
     assert plan_migration(pg_database, model('T'))['empty']
+
+
+def sized_model(dtype, size):
+    structure = model(dtype)
+    structure['root']['schemas']['alfa']['tables']['event']['columns']['happened']['attributes']['size'] = size
+    return structure
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize(('dtype', 'before', 'after', 'value', 'original'), [
+    ('N', '10,2', '10,0', '42.50', Decimal('42.50')),
+    ('A', '0:10', '0:3', "'abcdef'", 'abcdef'),
+])
+def test_pg_size_only_change_follows_the_loss_rule(pg_database, dtype, before, after, value, original):
+    migrate(pg_database, sized_model(dtype, before))
+    pg_database.adapter.execute(f'INSERT INTO alfa.event (id, happened) VALUES (1, {value})')
+    plan = plan_migration(pg_database, sized_model(dtype, after))
+    assert [change['capability'] for change in plan['skipped_changes']] == ['lossless_column_conversion']
+    assert plan['sql'] == ''
+
+    result = migrate(pg_database, sized_model(dtype, after), backup=True)
+    assert result['verified']
+    assert result['backups']['alfa.event.happened']['lost_values'] == 1
+    assert pg_value(pg_database) is None
+    assert pg_value(pg_database, 'happened_bck') == original
+
+
+@pytest.mark.postgresql
+def test_pg_size_only_widening_and_exact_shrink_keep_the_plain_alter(pg_database):
+    migrate(pg_database, sized_model('N', '10,2'))
+    pg_database.adapter.execute('INSERT INTO alfa.event (id, happened) VALUES (1, 42.00)')
+    plan = plan_migration(pg_database, sized_model('N', '12,2'))
+    assert plan['sql'].strip().endswith('ALTER COLUMN "happened" TYPE numeric(12,2);')
+    result = migrate(pg_database, sized_model('N', '10,0'))
+    assert result['verified'] and result['backups'] == {}
+    assert pg_value(pg_database) == Decimal('42')
