@@ -331,7 +331,7 @@ def test_skipped_changes_are_structured_repeatable_and_keep_warnings(tmp_path):
         desired = model(foreign_key=False, unique=False)
         apply(db, desired)
         table = desired['root']['schemas']['main']['tables']['messages']
-        table['columns']['id']['attributes']['dtype'] = 'I'
+        table['columns']['id']['attributes']['dtype'] = 'DH'
         table['attributes']['comment'] = 'not supported'
         migrator = SqlMigrator(db, structure=desired)
         migrator.prepareMigrationCommands()

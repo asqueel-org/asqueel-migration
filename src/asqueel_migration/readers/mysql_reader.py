@@ -34,6 +34,7 @@ from asqueel_migration.readers.base_reader import BaseReader
 # handled specially (boolean) in fetch_base_structure.
 MYSQL_TYPES_DICT = {
     'bigint': 'L',
+    'binary': 'O',
     'blob': 'O',
     'char': 'C',
     'date': 'D',
@@ -45,11 +46,17 @@ MYSQL_TYPES_DICT = {
     'json': 'jsonb',
     'longblob': 'O',
     'longtext': 'T',
+    'mediumblob': 'O',
+    'mediumint': 'I',
     'mediumtext': 'T',
+    'smallint': 'I',
     'text': 'T',
     'time': 'H',
     'timestamp': 'DHZ',
+    'tinyblob': 'O',
     'tinyint': 'I',
+    'tinytext': 'T',
+    'varbinary': 'O',
     'varchar': 'A',
 }
 

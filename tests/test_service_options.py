@@ -164,6 +164,111 @@ def test_sqlite_ignore_constraint_name(sqlite_database):
     assert names == [('event_happened',)]
 
 
+def test_lossless_rebuild_preserves_catalog_data_and_autoincrement(sqlite_database):
+    db = sqlite_database
+    db.adapter.execute("""
+        CREATE TABLE alfa.event (
+            id integer PRIMARY KEY AUTOINCREMENT,
+            happened text,
+            payload blob DEFAULT X'01'
+        );
+        CREATE INDEX alfa.event_happened ON event(happened);
+        CREATE TABLE alfa.audit (msg text);
+        CREATE TRIGGER alfa.observe AFTER INSERT ON event BEGIN
+            INSERT INTO audit VALUES ('insert;a');
+            INSERT INTO audit VALUES ('insert;b');
+        END;
+        INSERT INTO alfa.event(id,happened,payload) VALUES (2,'42',X'0001'),(95,'3',NULL);
+        DELETE FROM alfa.event WHERE id=95;
+    """)
+    result = migrate(db, model('I', indexed=True))
+    assert result['verified']
+    assert db.execute('SELECT id, happened, payload FROM alfa.event').fetchall() == [(2, 42, b'\x00\x01')]
+    assert db.execute("SELECT seq FROM alfa.sqlite_sequence WHERE name='event'").fetchone() == (95,)
+    assert db.execute('SELECT count(*) FROM alfa.audit').fetchone() == (4,)
+    db.adapter.execute('INSERT INTO alfa.event(happened) VALUES (77)')
+    assert db.execute('SELECT max(id) FROM alfa.event').fetchone() == (96,)
+    assert db.execute('SELECT count(*) FROM alfa.audit').fetchone() == (6,)
+
+
+def test_loss_introduced_after_planning_rolls_back_the_actual_rebuild(sqlite_database):
+    db = sqlite_database
+    migrate(db, model('T'))
+    db.adapter.execute("INSERT INTO alfa.event(id,happened) VALUES (1,'12')")
+    migrator = SqlMigrator(db, structure=model('I'))
+    migrator.prepareMigrationCommands()
+    assert 'DROP TABLE' in migrator.getChanges()
+    db.adapter.execute("UPDATE alfa.event SET happened='012'")
+    with pytest.raises(MigrationExecutionError) as error:
+        migrator.applyChanges()
+    assert error.value.rolled_back
+    assert plan_migration(db, model('T'))['empty']
+    assert db.execute('SELECT happened, typeof(happened) FROM alfa.event').fetchone() == ('012','text')
+
+
+def test_sqlite_backup_report_and_removal_protection(sqlite_database):
+    db = sqlite_database
+    migrate(db, model('T'))
+    db.adapter.execute("INSERT INTO alfa.event(id,happened) VALUES (1,'0042'), (2,'42')")
+    desired = model('I')
+    result = migrate(db, desired, backup=True, allow_removals=True)
+    assert result['verified']
+    report = result['backups']['alfa.event.happened']
+    assert (report['lost_values'], report['backup_column']) == (1, 'happened_bck')
+    assert plan_migration(db, desired, allow_removals=True)['empty']
+    assert db.execute('SELECT happened,happened_bck FROM alfa.event ORDER BY id').fetchall() == [
+        (None, '0042'), (42, '42')]
+
+
+def test_sqlite_backup_rolls_back_if_loss_count_changes(sqlite_database):
+    db = sqlite_database
+    migrate(db, model('T'))
+    db.adapter.execute("INSERT INTO alfa.event(id,happened) VALUES(1,'001'),(2,'2')")
+    migrator = SqlMigrator(db, structure=model('I'), backup=True)
+    migrator.prepareMigrationCommands()
+    db.adapter.execute("UPDATE alfa.event SET happened='002' WHERE id=2")
+    with pytest.raises(MigrationExecutionError) as exc:
+        migrator.applyChanges()
+    assert exc.value.rolled_back
+    assert plan_migration(db, model('T'))['empty']
+    assert [c[1] for c in db.execute('PRAGMA alfa.table_xinfo(event)')] == ['id', 'happened']
+    assert db.execute('SELECT happened FROM alfa.event ORDER BY id').fetchall() == [('001',), ('002',)]
+
+
+def test_sqlite_lossy_conversion_blocks_without_force_or_backup(sqlite_database):
+    db = sqlite_database
+    migrate(db, model('T'))
+    db.adapter.execute("INSERT INTO alfa.event(id,happened) VALUES (1,'0042'), (2,'42')")
+    plan = plan_migration(db, model('I'))
+    assert [change['capability'] for change in plan['skipped_changes']] == ['lossless_column_conversion']
+    assert 'conversion would lose values' in plan['skipped'][0]
+
+
+def test_sqlite_force_sets_lost_values_to_null_without_backup(sqlite_database):
+    db = sqlite_database
+    migrate(db, model('T'))
+    db.adapter.execute("INSERT INTO alfa.event(id,happened) VALUES (1,'0042'), (2,'42'), (3,NULL)")
+    result = migrate(db, model('I'), force=True)
+    assert result['verified'] and not result['backups']
+    assert [c[1] for c in db.execute('PRAGMA alfa.table_xinfo(event)')] == ['id', 'happened']
+    assert db.execute('SELECT happened, typeof(happened) FROM alfa.event ORDER BY id').fetchall() == [
+        (None, 'null'), (42, 'integer'), (None, 'null')]
+
+
+def test_sqlite_force_blocks_lost_values_on_not_null_column(sqlite_database):
+    db = sqlite_database
+    migrate(db, model('T'))
+    db.adapter.execute("INSERT INTO alfa.event(id,happened) VALUES (1,'0042')")
+    db.adapter.execute('ALTER TABLE alfa.event RENAME TO event_old')
+    db.adapter.execute('CREATE TABLE alfa.event (id integer PRIMARY KEY, happened text NOT NULL)')
+    db.adapter.execute('INSERT INTO alfa.event SELECT * FROM alfa.event_old')
+    db.adapter.execute('DROP TABLE alfa.event_old')
+    desired = model('I')
+    desired['root']['schemas']['alfa']['tables']['event']['columns']['happened']['attributes']['notnull'] = True
+    plan = plan_migration(db, desired, force=True)
+    assert any('NOT NULL prevents replacing incompatible values' in warning for warning in plan['skipped'])
+
+
 def pg_value(db, column='happened'):
     row = db.execute(f'SELECT {column} FROM alfa.event WHERE id = 1').fetchone()
     db.commit()

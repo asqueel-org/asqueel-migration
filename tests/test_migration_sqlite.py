@@ -174,8 +174,8 @@ class TestForeignKeyCreated:
         assert residual == ''
 
 
-class TestDtypeChangeStripped:
-    def test_dtype_change_no_command(self, tmp_path):
+class TestLosslessConversion:
+    def test_dtype_change_on_attached_database(self, tmp_path):
         env = SqliteMigration(tmp_path, ['alfa'])
         alfa = env.model.package('alfa')
         t = alfa.table('t', pkey='id')
@@ -185,5 +185,5 @@ class TestDtypeChangeStripped:
 
         t.column('val').attributes['dtype'] = 'T'
         changes, warnings = env.diff()
-        assert changes == ''
-        assert any('alter_column_type' in w for w in warnings)
+        assert 'CREATE TEMP TABLE' in changes and not warnings
+        env.apply_and_assert_idempotent()
