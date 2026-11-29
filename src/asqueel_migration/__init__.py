@@ -24,6 +24,8 @@ Main components:
 """
 
 from asqueel_migration.adapters import (
+    DuckdbAdapter,
+    DuckdbDatabase,
     MssqlAdapter,
     MssqlDatabase,
     MysqlAdapter,
@@ -72,6 +74,8 @@ __all__ = [
     "PgDatabase",
     "SqliteAdapter",
     "SqliteDatabase",
+    "DuckdbAdapter",
+    "DuckdbDatabase",
     "SqlMigrator",
     "StaleMigrationPlan",
     "UnsupportedMigration",

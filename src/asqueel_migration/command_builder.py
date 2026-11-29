@@ -736,6 +736,11 @@ class CommandBuilderMixin:
             newvalue: New dtype.
         """
         adapter = self.db.adapter
+        refusal = adapter.conversion_refusal(item['schema_name'], item['table_name'], column_name)
+        if refusal:
+            self.record_skipped(
+                'alter_column_type', f"{item['schema_name']}.{item['table_name']}.{column_name}: {refusal}")
+            return
         # A size-only change has no entry: it is a plain cast to the new type.
         conversion_def = adapter.TYPE_CONVERSIONS.get((oldvalue, newvalue))
         schema_name = item['schema_name']
@@ -750,7 +755,7 @@ class CommandBuilderMixin:
         actual = actual_table['columns'][column_name]['attributes']
         old_sql_type = adapter.columnSqlType(dtype=actual['dtype'], size=actual.get('size'))
         if isinstance(conversion_def, str):
-            converted = conversion_def.format(column_name=column)
+            converted = conversion_def.format(column_name=column, new_sql_type=new_sql_type)
         else:
             converted = f'{column}::{new_sql_type}'
         exact = f'({converted})::{old_sql_type} IS NOT DISTINCT FROM {column}'
@@ -796,7 +801,7 @@ class CommandBuilderMixin:
             table_dict.setdefault('pre_commands', []).extend([
                 f'ALTER TABLE {full_table} ADD COLUMN {backup} {old_sql_type}',
                 f'UPDATE {full_table} SET {backup} = {column}',
-                f"COMMENT ON COLUMN {full_table}.{backup} IS '{BACKUP_COMMENT}'",
+                adapter.struct_comment_on_column_sql(schema_name, table_name, backup_column_name, BACKUP_COMMENT),
             ])
             check = f'SELECT count(*) FROM {full_table} WHERE {backup} IS NOT NULL AND {column} IS NULL'
             expected = lost
@@ -809,11 +814,9 @@ class CommandBuilderMixin:
         else:
             check = f'SELECT count(*) FROM {full_table} WHERE {column} IS NULL'
             expected = lost + nulls
-        message = f'lost value count changed for {context}'.replace("'", "''")
         self.add_post_command(
             schema_name, table_name,
-            f"DO $asq$ BEGIN IF ({check}) <> {expected} THEN RAISE EXCEPTION '{message}'; "
-            f"END IF; END $asq$")
+            adapter.writer.count_check_sql(check, expected, f'lost value count changed for {context}'))
         columns_dict[column_name]['command'] = adapter.struct_alter_column_with_conversion_sql(
             column_name=column_name, new_sql_type=new_sql_type,
             conversion_expression=f'CASE WHEN {exact} THEN {converted} END',

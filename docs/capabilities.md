@@ -61,6 +61,30 @@ not recovered by SQLite PRAGMAs; use the default `ignore_constraint_name=True`.
 No automatic table rebuild is implemented. `TIMESTAMP` maps to `DH` without
 rewriting a legacy column. Use dtype `I` for SQLite integer primary keys.
 
+## DuckDB
+
+DuckDB is used mainly for local analysis. A table can be created again when a
+change is not supported, so the migration covers creation and additive changes.
+
+| Entity | I | C | A | D |
+| --- | --- | --- | --- | --- |
+| Database | File existence | File creation | — | — |
+| Schema | Yes | Yes | — | — |
+| Table | Yes | Yes | Add columns/indexes, comments | — |
+| Column | Type, default, nullability, comment | Yes | Add; type change with the loss rule | Opt-in |
+| Primary key | Yes | With table | — | — |
+| Foreign key | Yes, same schema | With table, same schema | — | — |
+| UNIQUE | Yes | With table | — | — |
+| Index | Yes | Yes | — | — |
+
+All text dtypes are `VARCHAR` without length: the desired structure compares
+them as `T` without size. An unsized `N` is `DECIMAL(18,3)`. `serial`,
+generated columns, CHECK constraints and foreign key actions other than
+`NO ACTION` are refused. A type change follows the conversion loss rule with
+`TRY_CAST`. It is skipped as `alter_column_type` when the table has an index,
+when the column is part of a PRIMARY KEY or UNIQUE constraint, or when a
+foreign key references the table: DuckDB refuses these changes.
+
 ## MySQL and SQL Server
 
 | Entity | MySQL I / C / A / D | SQL Server I / C / A / D |

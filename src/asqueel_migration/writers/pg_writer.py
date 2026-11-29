@@ -456,6 +456,12 @@ class PgWriter(BaseWriter):
         columns = ','.join(self.quote_identifier(col) for col in pkeys.split(','))
         return f'ALTER TABLE {full_table} ADD PRIMARY KEY ({columns});'
 
+    def count_check_sql(self, check, expected, message):
+        """Return a statement that aborts the transaction when ``check`` is not ``expected``."""
+        literal = message.replace("'", "''")
+        return (f"DO $asq$ BEGIN IF ({check}) <> {expected} THEN RAISE EXCEPTION '{literal}'; "
+                f"END IF; END $asq$")
+
     def comment_on_column_sql(self, schema_name, table_name, column_name,
                               comment):
         """Genera COMMENT ON COLUMN (idempotente; None rimuove il commento).

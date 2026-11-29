@@ -296,6 +296,15 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
 
     def applyTableCapabilities(self, caps, tablepath, table):
         """Strip unsupported attributes from one table of the ormStructure."""
+        writer = self.db.adapter.writer
+        for column in table.get('columns', {}).values():
+            attributes = column['attributes']
+            if not writer.TEXT_SIZE_STORED and attributes.get('dtype') in ('A', 'C', 'P', 'T', 'X', 'Z'):
+                # The dialect stores every text column as one type without length.
+                attributes['dtype'] = 'T'
+                attributes.pop('size', None)
+            if writer.DEFAULT_NUMERIC_SIZE and attributes.get('dtype') == 'N' and not attributes.get('size'):
+                attributes['size'] = writer.DEFAULT_NUMERIC_SIZE
         if 'serial4' not in caps:
             for column_name, column in table.get('columns', {}).items():
                 if column['attributes'].get('dtype') == 'serial4':
