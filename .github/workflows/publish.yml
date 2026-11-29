@@ -3,13 +3,9 @@ name: Build and publish distributions
 on:
   push:
     tags: ['v*']
+  # No paths filter: "build" is a required check, so it must report on every PR.
   pull_request:
     branches: [main]
-    paths:
-      - "pyproject.toml"
-      - "scripts/check_distribution.py"
-      - "src/asqueel_migration/**"
-      - ".github/workflows/publish.yml"
   workflow_dispatch:
 
 permissions:

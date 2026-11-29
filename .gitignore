@@ -148,3 +148,6 @@ Thumbs.db
 # Temporary files
 temp/*
 !temp/.gitignore
+
+# Private notes, never committed
+docs/decisioni-e-ripartenza.md
