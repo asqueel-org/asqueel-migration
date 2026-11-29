@@ -8,9 +8,8 @@ features are **unreleased**;
 The tables describe the migration engine, not everything the database itself
 supports. **I** = introspect, **C** = create, **A** = alter an existing object,
 **D** = remove a database-only object from the desired model. A dash means no
-implemented migration path. Column removal requires `allow_removals=True`.
-Explicit rebuilds of an index or constraint can drop the old object even though
-standalone removal is not implemented.
+implemented migration path. Every removal (**D**) requires
+`allow_removals=True`. Schemas, constraints and extensions are never removed.
 
 ## PostgreSQL
 
@@ -18,12 +17,12 @@ standalone removal is not implemented.
 | --- | --- | --- | --- | --- |
 | Database | Existence | Yes | — | — |
 | Schema | Yes | Yes | — | — |
-| Table | Yes | Yes | Columns, PK, constraints, indexes, comments | — |
+| Table | Yes | Yes | Columns, PK, constraints, indexes, comments | Opt-in |
 | Column | Yes | Yes | Type/size, default, nullability, uniqueness, comment | Opt-in |
 | Primary key | Yes | Yes | Rebuild | — |
-| Foreign key | Yes | Yes | Rebuild | — |
+| Foreign key | Yes | Yes | Rebuild | Opt-in |
 | UNIQUE / CHECK | Yes | Yes | Rebuild | — |
-| Index | Yes | Yes | Rename or rebuild | — |
+| Index | Yes | Yes | Rename or rebuild | Opt-in |
 | Extension | Yes | Yes | — | — |
 | Table/column comment | Yes | Yes | Replace | — |
 | Event trigger | Yes | — | — | — |
@@ -42,14 +41,14 @@ See [serial widths and conversion limits](known_limits.md).
 | --- | --- | --- | --- | --- |
 | Database | File existence | File creation | — | — |
 | Schema | `main` or attached file | `main` already exists; other schemas attach files | — | — |
-| Table | Yes | Yes | Add columns/indexes; selected index rebuilds | — |
+| Table | Yes | Yes | Add columns/indexes; selected index rebuilds | Opt-in, not when a kept table references it |
 | Column | Declared types, defaults, nullability | Yes | Add; lossless text/numeric type changes on ordinary columns | Opt-in, subject to SQLite restrictions |
 | Primary key | Yes | With table | — | — |
 | Foreign key | Yes | With table, same schema | — | — |
 | Composite UNIQUE | Yes | With table | — | — |
 | Single-column UNIQUE | Yes | With table/column | Adding/removing uniqueness on an existing column unsupported | — |
 | CHECK | — | — | — | — |
-| Index | Columns and predicate; unique-index fidelity limited | Yes, including partial indexes | Rebuild; unique-index fidelity limited | — |
+| Index | Columns and predicate; unique-index fidelity limited | Yes, including partial indexes | Rebuild; unique-index fidelity limited | Opt-in |
 | Comments, extensions, event triggers, extended entities | — | — | — | — |
 
 Foreign keys are inline in `CREATE TABLE`, enforced on connections opened by
@@ -70,18 +69,18 @@ change is not supported, so the migration covers creation and additive changes.
 | --- | --- | --- | --- | --- |
 | Database | File existence | File creation | — | — |
 | Schema | Yes | Yes | — | — |
-| Table | Yes | Yes | Add columns/indexes, comments | — |
+| Table | Yes | Yes | Add columns/indexes, comments | Opt-in, not when a kept table references it |
 | Column | Type, default, nullability, comment | Yes | Add; type change with the loss rule | Opt-in |
 | Primary key | Yes | With table | — | — |
 | Foreign key | Yes, same schema | With table, same schema | — | — |
 | UNIQUE | Yes | With table | — | — |
-| Index | Yes | Yes | — | — |
+| Index | Yes | Yes | — | Opt-in |
 
 All text dtypes are `VARCHAR` without length: the desired structure compares
-them as `T` without size. An unsized `N` is `DECIMAL(18,3)`. `serial` is
+them as `T` without size. An unsized `N` is `DECIMAL(38,10)`. `serial` is
 `BIGINT` with the default `nextval('<schema>.<table>_<column>_seq')`. The
 migration creates the sequence before the column and drops it after the
-column. A table drop is not managed: drop its sequences by hand. Generated
+column or the table. Generated
 columns, CHECK constraints and foreign key actions other than `NO ACTION`
 are refused. A type change follows the conversion loss rule with
 `TRY_CAST`. It is skipped as `alter_column_type` when the table has an index,
@@ -93,19 +92,21 @@ foreign key references the table: DuckDB refuses these changes.
 | Entity | MySQL I / C / A / D | SQL Server I / C / A / D |
 | --- | --- | --- |
 | Database/schema | Yes / Yes / — / — | Yes / Yes / — / — |
-| Table | Yes / Yes / columns and constraints / — | Yes / Yes / columns and constraints / — |
+| Table | Yes / Yes / columns and constraints / opt-in | Yes / Yes / columns and constraints / opt-in |
 | Column | Yes / Yes / type, default, nullability, uniqueness / opt-in | Yes / Yes / type, default, nullability, uniqueness / opt-in |
 | Primary key | Yes / Yes / rebuild / — | Yes / Yes / rebuild / — |
-| Foreign key | Yes / Yes / rebuild / — | Yes / Yes / rebuild / — |
+| Foreign key | Yes / Yes / rebuild / opt-in | Yes / Yes / rebuild / opt-in |
 | UNIQUE / CHECK | Yes / Yes / rebuild / — | Yes / Yes / rebuild / — |
-| Index | Yes / Yes / rename or rebuild / — | Yes / Yes / rename or rebuild / — |
+| Index | Yes / Yes / rename or rebuild / opt-in | Yes / Yes / rename or rebuild / opt-in |
 | Comments, extensions, event triggers, extended entities | — / — / — / — | — / — / — / — |
 
 Both dialects reject requested FK deferral and unsupported index options. SQL
-Server supports filtered indexes; MySQL does not. A dtype change on a populated
-column, and a size reduction on a populated column, are recorded as skipped
-`alter_column_type` changes: they need an explicit migration. An empty column
-is dropped and added again with the new dtype. The readers also map types that
+Server supports filtered indexes; MySQL does not. A dtype change and a size
+reduction follow the conversion loss rule, as on PostgreSQL: see
+[MySQL and SQL Server type and size conversions](known_limits.md). A pair
+without a conversion, such as `I` to `D` on SQL Server, is dropped and added
+again when the column is empty, and skipped as `alter_column_type` when it is
+populated. The readers also map types that
 other tools create: MySQL `smallint`, `mediumint`, `tinytext`, `binary`,
 `varbinary`, `tinyblob`, `mediumblob`; SQL Server `varchar`, `char`,
 `smallint`, `tinyint`, `real`, `datetime`, `smalldatetime`, `binary`, `image`.

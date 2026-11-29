@@ -43,6 +43,23 @@ REV_TYPES_DICT = {
 }
 
 
+TEXT_DTYPES = ('A', 'C', 'T')
+NUMERIC_DTYPES = ('B', 'I', 'L', 'N', 'R')
+TEMPORAL_DTYPES = ('D', 'DH', 'DHZ', 'H')
+
+# SQL Server refuses date <-> time and every temporal <-> numeric conversion.
+CONVERSION_PAIRS = frozenset(
+    (old, new)
+    for group in (TEXT_DTYPES + NUMERIC_DTYPES + TEMPORAL_DTYPES,)
+    for old in group for new in group
+    if old != new and (
+        old in TEXT_DTYPES or new in TEXT_DTYPES
+        or (old in NUMERIC_DTYPES and new in NUMERIC_DTYPES)
+        or (old in TEMPORAL_DTYPES and new in TEMPORAL_DTYPES and {old, new} != {'D', 'H'})
+    )
+)
+
+
 class MssqlWriter(BaseWriter):
     """SQL generation writer for Microsoft SQL Server.
 
@@ -53,16 +70,20 @@ class MssqlWriter(BaseWriter):
             If None, the writer only generates SQL without executing it.
     """
 
-    # No column-type conversions: T-SQL ALTER COLUMN needs the full type and
-    # has no USING clause, so conversions go through drop/add at a higher level.
-    TYPE_CONVERSIONS: dict[tuple[str, str], str | bool | None] = {}
+    # Pairs that SQL Server converts explicitly and implicitly. They use the
+    # base procedure of the conversion loss rule.
+    TYPE_CONVERSIONS: dict[tuple[str, str], str | bool | None] = dict.fromkeys(CONVERSION_PAIRS, True)
 
     # SQL Server supports FKs, table constraints, filtered indexes and the
     # DDL operations; it lacks the representation features stripped by the
     # shared migrator (see BaseWriter.CAPABILITIES).
+    #: The bare numeric type rounds: an unsized N gets the common size.
+    DEFAULT_NUMERIC_SIZE = BaseWriter.NUMERIC_SIZE_WITHOUT_SIZE
+
     CAPABILITIES = frozenset({
         'foreign_keys', 'table_constraints', 'index_where',
         'alter_column_type', 'drop_constraint', 'add_constraint',
+        'conversion_loss_rule',
     })
 
     def __init__(self, connection_params=None):
@@ -152,6 +173,35 @@ class MssqlWriter(BaseWriter):
     def alter_column_sql(self, column_name, new_sql_type):
         """Generate ALTER COLUMN with the full type (no USING)."""
         return f'ALTER COLUMN {self.quote_identifier(column_name)} {new_sql_type}'
+
+    def conversion_cast_sql(self, expression, dtype, size=None):
+        """TRY_CAST gives NULL for a value that does not convert."""
+        return f'TRY_CAST({expression} AS {self.column_sql_type(dtype, size)})'
+
+    def exact_conversion_sql(self, column, converted, old_dtype, old_size, new_dtype, new_size):
+        """Compare the inverse conversion with the original value.
+
+        Text compares with a binary collation and the same length: the
+        default collation ignores case and trailing spaces.
+        """
+        inverse = f'CAST({converted} AS {self.column_sql_type(old_dtype, old_size)})'
+        if old_dtype in TEXT_DTYPES:
+            condition = (f'{inverse} COLLATE Latin1_General_BIN2 = {column} COLLATE Latin1_General_BIN2 '
+                         f'AND DATALENGTH({inverse}) = DATALENGTH({column})')
+        else:
+            condition = f'{inverse} = {column}'
+        return (f'(CASE WHEN {column} IS NULL OR ({converted} IS NOT NULL AND {condition}) '
+                f'THEN 1 ELSE 0 END) = 1')
+
+    def change_column_type_sql(self, column_name, dtype, size=None, notnull=False, default=None):
+        """ALTER COLUMN repeats the nullability: without it the column becomes nullable."""
+        nullability = 'NOT NULL' if notnull else 'NULL'
+        return f'ALTER COLUMN {self.quote_identifier(column_name)} {self.column_sql_type(dtype, size)} {nullability}'
+
+    def count_check_sql(self, check, expected, message):
+        """Return a statement that raises an error when ``check`` is not ``expected``."""
+        literal = message.replace("'", "''")
+        return f"IF ({check}) <> {expected} THROW 50000, N'{literal}', 1"
 
     def alter_column_with_conversion_sql(self, column_name, new_sql_type,
                                          conversion_expression):

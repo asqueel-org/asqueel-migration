@@ -100,6 +100,37 @@ class MssqlAdapter(BaseAdapter):
         finally:
             connection.close()
 
+    def conversion_refusal(self, schema_name, table_name, column_name):
+        """Return why SQL Server cannot change the type of this column, or None.
+
+        ALTER COLUMN fails when an index, a foreign key or a CHECK constraint
+        depends on the column.
+        """
+        def literal(value):
+            return "N'" + value.replace("'", "''") + "'"
+
+        target = (f"c.object_id = OBJECT_ID({literal(f'[{schema_name}].[{table_name}]')}) "
+                  f"AND c.name = {literal(column_name)}")
+        reasons = (
+            ('SELECT count(*) FROM sys.index_columns ic JOIN sys.columns c '
+             'ON c.object_id = ic.object_id AND c.column_id = ic.column_id WHERE ' + target,
+             'an index, PRIMARY KEY or UNIQUE constraint uses the column'),
+            ('SELECT count(*) FROM sys.foreign_key_columns fk JOIN sys.columns c '
+             'ON (c.object_id = fk.parent_object_id AND c.column_id = fk.parent_column_id) '
+             'OR (c.object_id = fk.referenced_object_id AND c.column_id = fk.referenced_column_id) '
+             'WHERE ' + target, 'a foreign key uses the column'),
+            ('SELECT count(*) FROM sys.check_constraints cc JOIN sys.columns c '
+             'ON c.object_id = cc.parent_object_id AND c.column_id = cc.parent_column_id WHERE ' + target,
+             'a CHECK constraint uses the column'),
+        )
+        try:
+            for sql, reason in reasons:
+                if self.database.execute(sql).fetchone()[0]:
+                    return f'SQL Server cannot change the column type: {reason}'
+        finally:
+            self.database.commit()
+        return None
+
     # -- Introspection (delegated to MssqlReader) -----------------------------
 
     @property

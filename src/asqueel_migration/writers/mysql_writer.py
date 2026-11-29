@@ -27,13 +27,13 @@ Known limitations (v1)
 
 - ``alter_column_sql`` emits ``MODIFY COLUMN "col" <type>``. MySQL's
   MODIFY requires the full column definition, so a MODIFY that only
-  changes the type silently drops NOT NULL/DEFAULT. v1 accepts this and
-  the integration tests only resize nullable, default-less columns.
+  changes the type drops NOT NULL/DEFAULT. Type and size changes use
+  ``change_column_type_sql``, which repeats the full definition.
 - ``add_not_null_sql``/``drop_not_null_sql`` are not expressible without
   the full definition and raise :class:`SqlMigrationError`; tests avoid
   NOT NULL changes.
-- ``alter_column_with_conversion_sql`` raises: MySQL has no USING clause
-  and ``TYPE_CONVERSIONS`` is empty.
+- ``alter_column_with_conversion_sql`` raises: MySQL has no USING clause.
+  Conversions use the base procedure of the loss rule.
 """
 
 from asqueel_migration.exceptions import SqlMigrationError
@@ -59,6 +59,21 @@ REV_TYPES_DICT = {
 }
 
 
+TEXT_DTYPES = ('A', 'C', 'T')
+
+# Dtypes that convert into each other with CAST.
+CONVERTIBLE = ('A', 'B', 'C', 'D', 'DH', 'DHZ', 'H', 'I', 'L', 'N', 'R', 'T')
+
+# CAST target of each dtype; text and numeric sizes are added by cast_type.
+CAST_TYPES = {
+    'B': 'SIGNED', 'D': 'DATE', 'DH': 'DATETIME', 'DHZ': 'DATETIME', 'H': 'TIME',
+    'I': 'SIGNED', 'L': 'SIGNED', 'R': 'DOUBLE', 'T': 'CHAR',
+}
+
+# CAST AS SIGNED gives 64 bits: narrower integer columns need a range check.
+INTEGER_RANGES = {'B': (-128, 127), 'I': (-2147483648, 2147483647)}
+
+
 class MysqlWriter(BaseWriter):
     """SQL generation writer for MySQL.
 
@@ -70,15 +85,21 @@ class MysqlWriter(BaseWriter):
             writer, kept for symmetry with PgWriter).
     """
 
-    # MySQL has no USING clause and no simple type conversions.
-    TYPE_CONVERSIONS: dict[tuple[str, str], str | bool | None] = {}
+    # Every pair converts with the base procedure of the conversion loss rule.
+    TYPE_CONVERSIONS: dict[tuple[str, str], str | bool | None] = {
+        (old, new): True for old in CONVERTIBLE for new in CONVERTIBLE if old != new
+    }
 
     # MySQL 8 supports foreign keys, table constraints and the three DDL
     # operations; everything else in the vocabulary is stripped/gated by
     # the shared code (see BaseWriter.CAPABILITIES).
+    #: The bare numeric type rounds: an unsized N gets the common size.
+    DEFAULT_NUMERIC_SIZE = BaseWriter.NUMERIC_SIZE_WITHOUT_SIZE
+
     CAPABILITIES = frozenset({
         'foreign_keys', 'table_constraints',
         'alter_column_type', 'drop_constraint', 'add_constraint',
+        'conversion_loss_rule',
     })
 
     def __init__(self, connection_params=None):
@@ -189,6 +210,65 @@ class MysqlWriter(BaseWriter):
             str: SQL fragment.
         """
         return f'MODIFY COLUMN {self.quote_identifier(column_name)} {new_sql_type}'
+
+    @staticmethod
+    def cast_type(dtype, size=None):
+        """Return the CAST target type of a dtype and size."""
+        if dtype == 'N':
+            return f'DECIMAL({size})' if size else 'DECIMAL'
+        if dtype in ('A', 'C'):
+            length = str(size).split(':')[-1] if size else None
+            return f'CHAR({length})' if length else 'CHAR'
+        return CAST_TYPES[dtype]
+
+    def conversion_cast_sql(self, expression, dtype, size=None):
+        """CAST never fails on MySQL: a value that does not convert gives another value."""
+        return f'CAST({expression} AS {self.cast_type(dtype, size)})'
+
+    def exact_conversion_sql(self, column, converted, old_dtype, old_size, new_dtype, new_size):
+        """Compare the inverse conversion with the original value.
+
+        Text compares as bytes: the collation ignores case. An integer
+        target also checks its range.
+        """
+        inverse_type = 'CHAR' if old_dtype in TEXT_DTYPES else self.cast_type(old_dtype, old_size)
+        inverse = f'CAST({converted} AS {inverse_type})'
+        if old_dtype in TEXT_DTYPES:
+            condition = f'BINARY {inverse} <=> BINARY {column}'
+        else:
+            condition = f'{inverse} <=> {column}'
+        if new_dtype in INTEGER_RANGES:
+            low, high = INTEGER_RANGES[new_dtype]
+            condition = f'{converted} BETWEEN {low} AND {high} AND {condition}'
+        return f'(CASE WHEN {column} IS NULL OR ({condition}) THEN 1 ELSE 0 END) = 1'
+
+    def set_lost_values_null_sql(self, full_table, column, exact):
+        """Run the UPDATE without strict mode, then restore the session sql_mode.
+
+        In strict mode a CAST that does not convert stops an UPDATE with an
+        error. The values are only read by the condition.
+        """
+        return [
+            'SET @asq_sql_mode = @@SESSION.sql_mode',
+            "SET SESSION sql_mode = REPLACE(REPLACE(@@SESSION.sql_mode, "
+            "'STRICT_TRANS_TABLES', ''), 'STRICT_ALL_TABLES', '')",
+            f'UPDATE {full_table} SET {column} = NULL WHERE NOT ({exact})',
+            'SET SESSION sql_mode = @asq_sql_mode',
+        ]
+
+    def change_column_type_sql(self, column_name, dtype, size=None, notnull=False, default=None):
+        """MODIFY COLUMN with the full definition: MODIFY drops what it does not repeat."""
+        definition = self.column_sql_definition(column_name, dtype, size, notnull=notnull, default=default)
+        return f'MODIFY COLUMN {definition}'
+
+    def count_check_sql(self, check, expected, message):
+        """Return a SELECT that fails when ``check`` is not ``expected``.
+
+        MySQL has no SIGNAL outside a stored program. UUID_TO_BIN of a text
+        that is not a UUID raises an error that shows the text.
+        """
+        literal = message.replace("'", "''")
+        return f"SELECT IF(({check}) <> {expected}, UUID_TO_BIN('{literal}'), 0)"
 
     def alter_column_with_conversion_sql(self, column_name, new_sql_type,
                                          conversion_expression):

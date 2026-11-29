@@ -701,8 +701,12 @@ class CommandBuilderMixin:
             )
         TEXT_TYPES = ('T', 'A', 'C', 'X', 'Z', 'P')
 
-        # Generic rule: any type -> text is always possible
-        if newvalue in TEXT_TYPES and oldvalue not in TEXT_TYPES:
+        # Generic rule: any type -> text is always possible. The base procedure
+        # of the loss rule checks it too: a short text column can lose values.
+        base_procedure = ('conversion_loss_rule' in self.db.adapter.capabilities
+                          and not self.db.adapter.writer.ALTER_USING
+                          and (oldvalue, newvalue) in self.db.adapter.TYPE_CONVERSIONS)
+        if newvalue in TEXT_TYPES and oldvalue not in TEXT_TYPES and not base_procedure:
             new_sql_type = self.db.adapter.columnSqlType(
                 dtype=item['attributes']['dtype'],
                 size=item['attributes'].get('size')
@@ -779,7 +783,13 @@ class CommandBuilderMixin:
             newvalue: New dtype.
         """
         adapter = self.db.adapter
-        refusal = adapter.conversion_refusal(item['schema_name'], item['table_name'], column_name)
+        actual_size = self.sqlStructure['root']['schemas'][item['schema_name']]['tables'][
+            item['table_name']]['columns'][column_name]['attributes'].get('size')
+        # A longer text column needs no dependency check: SQL Server widens an indexed nvarchar.
+        text_widening = (oldvalue == newvalue and newvalue in ('A', 'C', 'T')
+                         and self._size_widens(actual_size, item['attributes'].get('size')))
+        refusal = None if text_widening else adapter.conversion_refusal(
+            item['schema_name'], item['table_name'], column_name)
         if refusal:
             self.record_skipped(
                 'alter_column_type', f"{item['schema_name']}.{item['table_name']}.{column_name}: {refusal}")
@@ -797,22 +807,34 @@ class CommandBuilderMixin:
         actual_table = self.sqlStructure['root']['schemas'][schema_name]['tables'][table_name]
         actual = actual_table['columns'][column_name]['attributes']
         old_sql_type = adapter.columnSqlType(dtype=actual['dtype'], size=actual.get('size'))
-        if isinstance(conversion_def, str):
+        writer = adapter.writer
+        new_dtype, new_size = item['attributes']['dtype'], item['attributes'].get('size')
+        if not writer.ALTER_USING:
+            converted = writer.conversion_cast_sql(column, new_dtype, new_size)
+            exact = writer.exact_conversion_sql(
+                column, converted, actual['dtype'], actual.get('size'), new_dtype, new_size)
+        elif isinstance(conversion_def, str):
             converted = conversion_def.format(column_name=column, new_sql_type=new_sql_type)
+            exact = f'({converted})::{old_sql_type} IS NOT DISTINCT FROM {column}'
         else:
             converted = f'{column}::{new_sql_type}'
-        exact = f'({converted})::{old_sql_type} IS NOT DISTINCT FROM {column}'
+            exact = f'({converted})::{old_sql_type} IS NOT DISTINCT FROM {column}'
 
         row = self.db.execute(
-            f'SELECT count(*) FILTER (WHERE NOT ({exact})), '
-            f'count(*) FILTER (WHERE {column} IS NULL) FROM {full_table}'
+            f'SELECT count(CASE WHEN NOT ({exact}) THEN 1 END), '
+            f'count(CASE WHEN {column} IS NULL THEN 1 END) FROM {full_table}'
         ).fetchone()
         # End the read transaction before the DDL runs on another connection.
         self.db.commit()
         lost, nulls = row
 
+        change_type = writer.ALTER_USING or writer.change_column_type_sql(
+            column_name, new_dtype, new_size, notnull=item['attributes'].get('notnull', False),
+            default=item['attributes'].get('sqldefault'))
         if not lost:
-            if isinstance(conversion_def, str):
+            if not writer.ALTER_USING:
+                columns_dict[column_name]['command'] = change_type
+            elif isinstance(conversion_def, str):
                 columns_dict[column_name]['command'] = adapter.struct_alter_column_with_conversion_sql(
                     column_name=column_name, new_sql_type=new_sql_type,
                     conversion_expression=converted,
@@ -839,13 +861,16 @@ class CommandBuilderMixin:
             self.record_skipped('lossless_column_conversion', f'{context}: {problem}')
             return
 
+        pre_commands = table_dict.setdefault('pre_commands', [])
         if self.backup:
             backup = adapter.adaptSqlName(backup_column_name)
-            table_dict.setdefault('pre_commands', []).extend([
-                f'ALTER TABLE {full_table} ADD COLUMN {backup} {old_sql_type}',
+            pre_commands.extend([
+                f'ALTER TABLE {full_table} {adapter.struct_add_column_sql(f"{backup} {old_sql_type}")}',
                 f'UPDATE {full_table} SET {backup} = {column}',
-                adapter.struct_comment_on_column_sql(schema_name, table_name, backup_column_name, BACKUP_COMMENT),
             ])
+            if 'comments' in adapter.capabilities:
+                pre_commands.append(adapter.struct_comment_on_column_sql(
+                    schema_name, table_name, backup_column_name, BACKUP_COMMENT))
             check = f'SELECT count(*) FROM {full_table} WHERE {backup} IS NOT NULL AND {column} IS NULL'
             expected = lost
             self._planned_backups[f'{schema_name}.{table_name}.{column_name}'] = {
@@ -857,9 +882,22 @@ class CommandBuilderMixin:
         else:
             check = f'SELECT count(*) FROM {full_table} WHERE {column} IS NULL'
             expected = lost + nulls
+        message = f'lost value count changed for {context}'
+        if not writer.ALTER_USING:
+            # Base procedure: check the lost values before they become NULL.
+            # A dialect without transactional DDL stops before any value changes.
+            pre_commands.append(writer.count_check_sql(
+                f'SELECT count(*) FROM {full_table} WHERE NOT ({exact})', lost, message))
+            pre_commands.extend(writer.set_lost_values_null_sql(full_table, column, exact))
+            columns_dict[column_name]['command'] = change_type
+            if not getattr(adapter, 'supports_atomic_ddl', False):
+                self.warnings.append(
+                    f'{context}: this dialect commits each DDL statement. The lost value check runs '
+                    'before any value changes; a failure after it is not rolled back')
+            return
         self.add_post_command(
             schema_name, table_name,
-            adapter.writer.count_check_sql(check, expected, f'lost value count changed for {context}'))
+            writer.count_check_sql(check, expected, message))
         columns_dict[column_name]['command'] = adapter.struct_alter_column_with_conversion_sql(
             column_name=column_name, new_sql_type=new_sql_type,
             conversion_expression=f'CASE WHEN {exact} THEN {converted} END',
@@ -1016,14 +1054,71 @@ class CommandBuilderMixin:
     # -------------------------------------------------------------------
     # REMOVED handlers: entity removal
     # -------------------------------------------------------------------
-    # Most removals are disabled for safety.
-    # Only removed_column actually generates SQL.
-    # The removeDisabled flag in the migrator further controls
-    # whether removed handlers are called.
+    # Removal handlers run only when ``removeDisabled`` is False
+    # (``allow_removals``). Tables, columns, indexes and foreign keys are
+    # removed; constraints, extensions and event triggers are not.
+    # Order of the removal statements:
+    #   1. foreign keys (``removals['relations']``), before everything else;
+    #   2. columns and indexes, with the table commands;
+    #   3. tables (``removals['table_commands']``), last.
+
+    def removals(self):
+        """Return the removal commands of the database."""
+        return self.commands['db']['removals']
 
     def removed_table(self, item=None, **kwargs):
-        """Handler for removed tables. No-op for safety."""
-        pass
+        """Queue a removed table; ``plan_table_removals`` orders the DROP TABLE commands."""
+        self.removals().setdefault('tables', {})[(item['schema_name'], item['table_name'])] = item
+
+    def plan_table_removals(self):
+        """Order the DROP TABLE commands of the removed tables.
+
+        A table is dropped after every removed table that references it.
+        When the dialect cannot drop a foreign key, a removed table that a
+        kept table references is skipped as ``drop_constraint``.
+        """
+        removals = self.removals()
+        pending = dict(removals.get('tables', {}))
+        if not pending:
+            return
+        adapter = self.db.adapter
+        if 'drop_constraint' not in adapter.capabilities:
+            schemas = self.sqlStructure['root']['schemas']
+            for schema_name, schema in schemas.items():
+                for table_name, table in schema.get('tables', {}).items():
+                    if (schema_name, table_name) in pending:
+                        continue
+                    for relation in table.get('relations', {}).values():
+                        target = (relation['attributes']['related_schema'],
+                                  relation['attributes']['related_table'])
+                        if target in pending:
+                            del pending[target]
+                            self.record_skipped(
+                                'drop_constraint',
+                                f'table removal {target[0]}.{target[1]}: '
+                                f'a foreign key of {schema_name}.{table_name} references it')
+        commands = removals.setdefault('table_commands', [])
+        while pending:
+            referenced = {(relation['attributes']['related_schema'], relation['attributes']['related_table'])
+                          for key, item in pending.items()
+                          for relation in item.get('relations', {}).values()
+                          if (relation['attributes']['related_schema'],
+                              relation['attributes']['related_table']) != key}
+            ready = [key for key in pending if key not in referenced]
+            if not ready:
+                # Removed tables that reference each other: drop their foreign keys first.
+                if 'drop_constraint' in adapter.capabilities:
+                    for item in pending.values():
+                        for relation in item.get('relations', {}).values():
+                            self.removed_relation(item=relation)
+                ready = list(pending)
+            for key in ready:
+                item = pending.pop(key)
+                commands.append(f'DROP TABLE {self.tableSqlName(item)};')
+                for column in item['columns'].values():
+                    if self.serial_sequence(column):
+                        commands.append(adapter.writer.drop_serial_sequence_sql(
+                            item['schema_name'], item['table_name'], column['entity_name']) + ';')
 
     def removed_column(self, item=None, **kwargs):
         """Generate the DROP COLUMN command for a removed column.
@@ -1036,7 +1131,8 @@ class CommandBuilderMixin:
         """
         if item['entity_name'].endswith('_bck') and (
                 item['attributes'].get('sqldefault') == BACKUP_DEFAULT
-                or item['attributes'].get('comment') == BACKUP_COMMENT):
+                or item['attributes'].get('comment') == BACKUP_COMMENT
+                or self.backup_without_marker(item)):
             return
         table_dict = self.schema_tables(item['schema_name'])[item['table_name']]
         entity_name = item['entity_name']
@@ -1047,13 +1143,44 @@ class CommandBuilderMixin:
                 self.db.adapter.writer.drop_serial_sequence_sql(
                     item['schema_name'], item['table_name'], entity_name))
 
+    def backup_without_marker(self, item):
+        """Return True for a ``<column>_bck`` column on a dialect that stores no backup marker.
+
+        MySQL and SQL Server store no column comment. A ``_bck`` column is
+        kept while the table has its original column.
+        """
+        if 'comments' in self.db.adapter.capabilities or 'lossless_column_conversion' in self.db.adapter.capabilities:
+            return False
+        table = self.sqlStructure['root']['schemas'][item['schema_name']]['tables'][item['table_name']]
+        return item['entity_name'].removesuffix('_bck') in table['columns']
+
     def removed_index(self, item=None, **kwargs):
-        """Handler for removed indexes. No-op for safety."""
-        pass
+        """Generate the DROP INDEX command for a removed index.
+
+        An index that belongs to a constraint is removed with the constraint.
+        """
+        if item['attributes'].get('constraint_type'):
+            return
+        name = item['attributes'].get('index_name') or item['entity_name']
+        table_dict = self.schema_tables(item['schema_name'])[item['table_name']]
+        table_dict['indexes'][item['entity_name']]['command'] = self.db.adapter.struct_drop_index_sql(
+            item['schema_name'], item['table_name'], name)
 
     def removed_relation(self, item=None, **kwargs):
-        """Handler for removed relations. No-op for safety."""
-        pass
+        """Generate the DROP of a removed foreign key, or skip it as ``drop_constraint``."""
+        context = f"foreign key removal on {item['schema_name']}.{item['table_name']} ({item['entity_name']})"
+        if self.unsupported('drop_constraint', context):
+            return
+        adapter = self.db.adapter
+        schema_name, table_name = item['schema_name'], item['table_name']
+        constraint_name = item['attributes'].get('constraint_name') or item['entity_name']
+        drop_sql = adapter.struct_drop_constraint_sql(
+            constraint_name=constraint_name, schema_name=schema_name, table_name=table_name)
+        commands = self.removals().setdefault('relations', [])
+        commands.append(f'ALTER TABLE {self.tableSqlName(item)}\n {drop_sql};')
+        index_name = adapter.foreign_key_index(schema_name, table_name, constraint_name)
+        if index_name:
+            commands.append(adapter.struct_drop_index_sql(schema_name, table_name, index_name))
 
     def removed_constraint(self, item=None, **kwargs):
         """Handler for removed constraints. No-op for safety."""

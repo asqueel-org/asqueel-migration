@@ -13,7 +13,8 @@ Type map
 --------
 
 All text dtypes become ``VARCHAR``: DuckDB does not enforce or store a text
-length. An unsized ``N`` becomes ``DECIMAL(18,3)``, the DuckDB default, so
+length. An unsized ``N`` becomes ``DECIMAL(38,10)`` (see
+``BaseWriter.NUMERIC_SIZE_WITHOUT_SIZE``), so
 the read-back size is stable. ``serial`` becomes ``BIGINT`` with the default
 ``nextval('<schema>.<table>_<column>_seq')``. The migration creates that
 sequence before the column and drops it after the column.
@@ -50,7 +51,6 @@ REV_TYPES_DICT = {
     **dict.fromkeys(TEXT_DTYPES, 'VARCHAR'),
 }
 
-DEFAULT_NUMERIC_SIZE = '18,3'
 
 # Every pair among these dtypes converts with TRY_CAST: a value that does not
 # convert becomes NULL, and the loss rule counts it as a lost value.
@@ -76,6 +76,8 @@ class DuckdbWriter(BaseWriter):
         for old in CONVERTIBLE for new in CONVERTIBLE if old != new
     }
 
+    ALTER_USING = True
+
     CAPABILITIES = frozenset({
         'foreign_keys', 'inline_foreign_keys', 'unique_constraints', 'comments',
         'alter_column_type', 'conversion_loss_rule', 'serial_sequence',
@@ -84,13 +86,13 @@ class DuckdbWriter(BaseWriter):
     #: DuckDB stores no text length: the desired structure drops it.
     TEXT_SIZE_STORED = False
 
-    DEFAULT_NUMERIC_SIZE = DEFAULT_NUMERIC_SIZE
+    DEFAULT_NUMERIC_SIZE = BaseWriter.NUMERIC_SIZE_WITHOUT_SIZE
 
     def column_sql_type(self, dtype, size=None):
         if dtype in TEXT_DTYPES:
             return 'VARCHAR'
         if dtype == 'N':
-            return f'DECIMAL({size or DEFAULT_NUMERIC_SIZE})'
+            return f'DECIMAL({size or self.DEFAULT_NUMERIC_SIZE})'
         if dtype not in REV_TYPES_DICT:
             raise SqlMigrationError(f'dtype {dtype} is not supported by DuckDB')
         return REV_TYPES_DICT[dtype]

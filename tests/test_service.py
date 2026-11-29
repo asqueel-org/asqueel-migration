@@ -273,13 +273,13 @@ def test_service_removals_require_explicit_opt_in(existing_database):
     assert db.execute('SELECT COUNT(*) FROM alfa.retained').fetchone() == (0,)
     plan = plan_migration(db, desired, allow_removals=True)
     assert 'DROP COLUMN "obsolete"' in plan['sql']
-    assert 'DROP TABLE' not in plan['sql']
+    assert 'DROP TABLE "alfa"."retained"' in plan['sql']
     result = apply_migration(db, desired, expected_plan=plan['plan_id'], allow_removals=True)
     assert result['verified']
     columns = {row[1] for row in db.execute('PRAGMA alfa.table_info(items)')}
     assert columns == {'id'}
-    # The existing contract never infers whole-table removal, even on opt-in.
-    assert db.execute('SELECT COUNT(*) FROM alfa.retained').fetchone() == (0,)
+    tables = {row[0] for row in db.execute("SELECT name FROM alfa.sqlite_master WHERE type = 'table'")}
+    assert 'retained' not in tables
 
 
 @pytest.mark.parametrize('outcome', [

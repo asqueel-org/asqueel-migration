@@ -118,6 +118,21 @@ class MysqlAdapter(BaseAdapter):
 
     # -- SQL generation (delegated to MysqlWriter) ----------------------------
 
+    def foreign_key_index(self, schema_name, table_name, constraint_name):
+        """Return the index of the same name that MySQL created for a foreign key, or None.
+
+        MySQL keeps that index when the foreign key is dropped.
+        """
+        def literal(value):
+            return "'" + value.replace('\\', '\\\\').replace("'", "''") + "'"
+
+        row = self.database.execute(
+            'SELECT count(*) FROM information_schema.STATISTICS '
+            f'WHERE TABLE_SCHEMA = {literal(schema_name)} AND TABLE_NAME = {literal(table_name)} '
+            f'AND INDEX_NAME = {literal(constraint_name)}').fetchone()
+        self.database.commit()
+        return constraint_name if row[0] else None
+
     def createDbSql(self, dbname, encoding='UNICODE'):
         return self.writer.create_db_sql(dbname, encoding=encoding)
 

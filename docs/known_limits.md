@@ -6,9 +6,20 @@ marks features not yet released in 0.2.1.
 ## Additive comparison, removals and renames
 
 The engine checks whether the database can host the model. Extra database
-objects remain. `allow_removals=True` enables the implemented DROP COLUMN handler;
-it does not delete tables, schemas, indexes, relations, constraints or extensions.
-Column drops can fail on dependencies and do not perform an automatic cascade.
+objects remain. `allow_removals=True` drops the tables, columns, indexes and
+foreign keys that the model does not have. It does not drop schemas,
+constraints or extensions. No drop uses CASCADE: a drop that a dependency
+blocks fails and rolls back on the atomic dialects.
+
+- Foreign keys are dropped first, then columns and indexes, then tables.
+- A removed table is dropped after the removed tables that reference it.
+- MySQL keeps the index that it created for a foreign key. The migration
+  drops that index with the foreign key.
+- SQLite and DuckDB cannot drop a foreign key. The removal is skipped as
+  `drop_constraint`. A removed table that a kept table references is
+  skipped too.
+- DuckDB drops the sequence of a `serial` column after its table.
+- A `<column>_bck` column of a conversion backup is never dropped.
 Table and column renames are not inferred: a new name is treated as an addition,
 and opting into removals can lose data. Index/constraint names are normally
 ignored when structural identity matches. Use a deliberate external migration
@@ -87,6 +98,42 @@ NULL. `backup=True` also keeps the original values, with their type, in
 `<column>_bck`, marked with the comment `asqueel:conversion-backup`. A NOT NULL
 column or a used backup name blocks the change. Text to timestamp counts a
 non-canonical spelling, such as `'2024-01-01'`, as a loss.
+
+## Numeric columns without size
+
+`N` is a Python `Decimal` and a value is never rounded. PostgreSQL and SQLite
+keep a bare `numeric`. MySQL `decimal`, SQL Server `numeric` and DuckDB
+`DECIMAL` without size round (to `(10,0)`, `(18,0)` and `(18,3)`). On these
+three dialects an `N` without size is `numeric(38,10)`: 28 integer digits and
+10 decimals. 38 is the maximum precision of SQL Server and DuckDB. An existing
+MySQL or SQL Server column created without size reads as `(10,0)` or `(18,0)`.
+The next migration widens it to `(38,10)` under the loss rule, without loss.
+
+## MySQL and SQL Server type and size conversions
+
+MySQL and SQL Server follow the same loss rule as PostgreSQL, SQLite and
+DuckDB. They have no `ALTER ... USING`, so the migration uses these steps:
+
+1. Count the lost values when the plan is made.
+2. With `backup=True`, add `<column>_bck` with the original type and copy the values.
+3. Check that the lost values are still the planned count. A different count stops the migration.
+4. Set the lost values to NULL.
+5. Change the type in place, with the nullability and the default of the column.
+
+- MySQL converts with `CAST` and SQL Server with `TRY_CAST`. Text compares as
+  bytes: case and trailing spaces count.
+- An integer target also checks its range on MySQL.
+- SQL Server has no conversion between date and time, and none between a
+  temporal and a numeric dtype.
+- SQL Server cannot change the type of a column that an index, a foreign key or
+  a CHECK constraint uses. The change is skipped as `alter_column_type`. A
+  longer text column is the exception.
+- Neither dialect stores the backup marker comment. A `<column>_bck` column is
+  kept by `allow_removals` while the table has `<column>`.
+- MySQL commits each DDL statement: the migration is not atomic. The check of
+  step 3 runs before any value changes. A failure in step 4 or 5 is not rolled
+  back. With `backup=True`, `<column>_bck` then has the original values. The plan
+  shows a warning for each such conversion.
 
 ## PostgreSQL SERIAL4 and SERIAL8
 

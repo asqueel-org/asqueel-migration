@@ -146,6 +146,13 @@ class BaseAdapter(ABC):
         """Return why the dialect cannot change the type of this column, or None."""
         return None
 
+    def foreign_key_index(self, schema_name, table_name, constraint_name):
+        """Return the index that the dialect created for a foreign key, or None.
+
+        The migration drops that index with the foreign key.
+        """
+        return None
+
     @property
     @abstractmethod
     def reader(self):
