@@ -260,3 +260,40 @@ class TestMssqlMigration:
             "AND COLUMN_NAME='title'"
         )
         assert length[0][0] == 250
+
+    def _declare_external_table(self):
+        ext = self.src.package('alfa').table('ext', pkey='id')
+        ext.column('id', dtype='serial')
+        ext.column('small', dtype='I')
+        ext.column('tiny', dtype='I')
+        ext.column('price', dtype='N', size='10,2')
+        ext.column('name', size=':50')
+        ext.column('code', dtype='C', size='3')
+        ext.column('ratio', dtype='R')
+        ext.column('moment', dtype='DH')
+        ext.column('bin', dtype='O')
+        return ext
+
+    def test_07_external_table_reads_without_differences(self):
+        """A populated table made by another tool reads back as its model."""
+        self.db.adapter.execute(
+            'CREATE TABLE alfa.alfa_ext (id INT IDENTITY(1,1) PRIMARY KEY, small SMALLINT, '
+            'tiny TINYINT, price DECIMAL(10,2), name VARCHAR(50), code CHAR(3), ratio REAL, '
+            'moment DATETIME, bin VARBINARY(16));'
+            "INSERT INTO alfa.alfa_ext (small, tiny, price, name, code, ratio, moment, bin) "
+            "VALUES (1, 2, 42.50, 'abcdefghijklmnop', 'abc', 0.5, '2026-01-02 03:04:05', 0x01);")
+        self._declare_external_table()
+        assert not self._rediff()
+
+    def test_08_populated_type_and_size_changes_are_skipped(self):
+        """Type changes and size reductions on populated columns need an explicit migration."""
+        ext = self._declare_external_table()
+        ext.column('small', dtype='D')
+        ext.column('name', size=':10')
+        assert self._rediff() == ''
+        warnings = [change['warning'] for change in self.migrator.skipped
+                    if change['capability'] == 'alter_column_type']
+        assert any('alfa.alfa_ext.small: I -> D' in warning for warning in warnings), warnings
+        assert any('alfa.alfa_ext.name: size 0:50 -> 0:10' in warning for warning in warnings), warnings
+        self._declare_external_table()
+        assert not self._rediff()

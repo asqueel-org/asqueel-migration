@@ -1,4 +1,8 @@
-"""Backup verification on live PostgreSQL must not block on its own read lock."""
+"""Conversion planning on live PostgreSQL must not block the DDL with its own read lock.
+
+Planning counts the lost values on the persistent connection. The DDL runs
+on a separate connection and must not wait for that read transaction.
+"""
 
 import threading
 from copy import deepcopy
@@ -76,12 +80,12 @@ def backup_columns(db):
     return [row[0] for row in rows]
 
 
-def test_lossless_conversion_drops_backup_without_blocking(pg_database):
+def test_lossless_conversion_creates_no_backup_without_blocking(pg_database):
     db = pg_database
     prepare(db, model(db, 'T')).applyChanges()
     db.adapter.execute("INSERT INTO alfa.event (id, happened) VALUES (1, '2026-01-02')")
-    migration = prepare(db, model(db, 'DH'), backup=True)
+    migration = prepare(db, model(db, 'D'), backup=True)
     migration.applyChanges()
     assert verify_with_timeout(db, migration) == {}
     assert backup_columns(db) == ['happened', 'id']
-    assert db.execute('SELECT happened::date::text FROM alfa.event').fetchall() == [('2026-01-02',)]
+    assert db.execute('SELECT happened::text FROM alfa.event').fetchall() == [('2026-01-02',)]

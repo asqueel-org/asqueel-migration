@@ -205,7 +205,7 @@ The legacy XML helpers in `editor_service` remain transport-independent.
 | `editor_service.py` | DB ↔ XML round-trip service for editors |
 | `diff_engine.py` | Structure comparison → typed events |
 | `command_builder.py` | Events → SQL command fragments |
-| `executor.py` | SQL assembly, execution, backup verification |
+| `executor.py` | SQL assembly, execution, backup report |
 | `migrator.py` | `SqlMigrator` — the orchestrator |
 | `database.py` | Abstract `Database` / adapter interfaces |
 | `readers/` | Per-dialect introspection (live DB → normalized JSON) |

@@ -31,7 +31,9 @@ standalone removal is not implemented.
 
 Foreign key deferral and index method, predicate, tablespace and storage options
 are represented. Type conversion depends on the conversion matrix and existing
-data; `force`/`backup` can be destructive. `serial` means 64-bit BIGSERIAL; `serial4` declares 32-bit sequence-backed keys.
+data. A value is lost when the inverse conversion does not give back the
+original value. Lost values block the default mode. `force` sets them to NULL;
+`backup` also keeps the originals in `<column>_bck`. `serial` means 64-bit BIGSERIAL; `serial4` declares 32-bit sequence-backed keys.
 See [serial widths and conversion limits](known_limits.md).
 
 ## SQLite
@@ -73,8 +75,13 @@ rewriting a legacy column. Use dtype `I` for SQLite integer primary keys.
 | Comments, extensions, event triggers, extended entities | — / — / — / — | — / — / — / — |
 
 Both dialects reject requested FK deferral and unsupported index options. SQL
-Server supports filtered indexes; MySQL does not. Type conversions have no
-PostgreSQL-style conversion expressions and may require a destructive fallback.
+Server supports filtered indexes; MySQL does not. A dtype change on a populated
+column, and a size reduction on a populated column, are recorded as skipped
+`alter_column_type` changes: they need an explicit migration. An empty column
+is dropped and added again with the new dtype. The readers also map types that
+other tools create: MySQL `smallint`, `mediumint`, `tinytext`, `binary`,
+`varbinary`, `tinyblob`, `mediumblob`; SQL Server `varchar`, `char`,
+`smallint`, `tinyint`, `real`, `datetime`, `smalldatetime`, `binary`, `image`.
 The CI integration suites exercise both backends; they are not SQLite substitutes.
 
 ## Interpreting a plan
