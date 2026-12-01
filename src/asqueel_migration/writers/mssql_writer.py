@@ -198,6 +198,10 @@ class MssqlWriter(BaseWriter):
         nullability = 'NOT NULL' if notnull else 'NULL'
         return f'ALTER COLUMN {self.quote_identifier(column_name)} {self.column_sql_type(dtype, size)} {nullability}'
 
+    def add_default_sql(self, column_name, default):
+        """Generate ADD DEFAULT for an existing column (T-SQL stores it as a constraint)."""
+        return f'ADD DEFAULT {default} FOR {self.quote_identifier(column_name)}'
+
     def count_check_sql(self, check, expected, message):
         """Return a statement that raises an error when ``check`` is not ``expected``."""
         literal = message.replace("'", "''")

@@ -6,6 +6,17 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- SQL Server: a column with a DEFAULT can be removed with `allow_removals`,
+  converted to another type, or rebuilt when empty. Before, SQL Server refused
+  the DDL (error 5074) and the migration rolled back. The migration now drops
+  the DEFAULT constraint first. After a type change, it adds the desired default
+  again.
+- MySQL: a `text`, `blob` or `json` column with a DEFAULT is created or added.
+  Before, MySQL refused the literal default (error 1101). The migration now
+  writes the expression default `DEFAULT ('value')` (MySQL 8.0.13 or later).
+
 ## [0.4.0] — 2026-11-29
 
 ### Changed

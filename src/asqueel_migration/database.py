@@ -153,6 +153,14 @@ class BaseAdapter(ABC):
         """
         return None
 
+    def default_constraint(self, schema_name, table_name, column_name):
+        """Return the name of the DEFAULT constraint of a column, or None.
+
+        A dialect that stores the default as a constraint returns its name.
+        The migration drops that constraint before it drops or changes the column.
+        """
+        return None
+
     @property
     @abstractmethod
     def reader(self):

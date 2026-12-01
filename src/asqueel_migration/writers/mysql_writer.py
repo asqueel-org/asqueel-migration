@@ -61,6 +61,10 @@ REV_TYPES_DICT = {
 
 TEXT_DTYPES = ('A', 'C', 'T')
 
+# MySQL refuses a literal default on these types (error 1101). From 8.0.13
+# it accepts an expression default in parentheses: DEFAULT ('value').
+EXPRESSION_DEFAULT_TYPES = ('text', 'blob', 'json')
+
 # Dtypes that convert into each other with CAST.
 CONVERTIBLE = ('A', 'B', 'C', 'D', 'DH', 'DHZ', 'H', 'I', 'L', 'N', 'R', 'T')
 
@@ -148,7 +152,9 @@ class MysqlWriter(BaseWriter):
         if generated_expression:
             parts.append(f'GENERATED ALWAYS AS ({generated_expression}) STORED')
         else:
-            if default:
+            if default and sql_type in EXPRESSION_DEFAULT_TYPES:
+                parts.append(f'DEFAULT ({default})')
+            elif default:
                 parts.append(f'DEFAULT {default}')
             if notnull:
                 parts.append('NOT NULL')

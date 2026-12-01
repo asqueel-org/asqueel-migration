@@ -42,6 +42,9 @@ class TestTypeMap:
         )
         assert sql == '"code" nvarchar(12) DEFAULT \'x\' NOT NULL'
 
+    def test_add_default(self):
+        assert self.w.add_default_sql('code', "'x'") == 'ADD DEFAULT \'x\' FOR "code"'
+
     def test_column_definition_serial(self):
         assert self.w.column_sql_definition('id', 'serial') == '"id" int IDENTITY(1,1)'
 
