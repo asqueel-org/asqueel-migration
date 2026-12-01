@@ -746,6 +746,7 @@ class CommandBuilderMixin:
             if self.is_empty_column(item):
                 # Empty column: DROP + ADD (complete rebuild)
                 entity_name = item['entity_name']
+                self.drop_column_default(item, table_dict)
                 table_dict['columns'][f'rem_{entity_name}']['command'] = (
                     f'DROP COLUMN {self.db.adapter.adaptSqlName(entity_name)}'
                 )
@@ -833,6 +834,7 @@ class CommandBuilderMixin:
             default=item['attributes'].get('sqldefault'))
         if not lost:
             if not writer.ALTER_USING:
+                self.drop_and_restore_column_default(item, table_dict)
                 columns_dict[column_name]['command'] = change_type
             elif isinstance(conversion_def, str):
                 columns_dict[column_name]['command'] = adapter.struct_alter_column_with_conversion_sql(
@@ -889,6 +891,7 @@ class CommandBuilderMixin:
             pre_commands.append(writer.count_check_sql(
                 f'SELECT count(*) FROM {full_table} WHERE NOT ({exact})', lost, message))
             pre_commands.extend(writer.set_lost_values_null_sql(full_table, column, exact))
+            self.drop_and_restore_column_default(item, table_dict)
             columns_dict[column_name]['command'] = change_type
             if not getattr(adapter, 'supports_atomic_ddl', False):
                 self.warnings.append(
@@ -902,6 +905,47 @@ class CommandBuilderMixin:
             column_name=column_name, new_sql_type=new_sql_type,
             conversion_expression=f'CASE WHEN {exact} THEN {converted} END',
             schema_name=schema_name, table_name=table_name)
+
+    def drop_column_default(self, item, table_dict):
+        """Drop the DEFAULT constraint of a column before the column is dropped or changed.
+
+        SQL Server refuses DROP COLUMN and a type change while a DEFAULT
+        constraint uses the column. The DROP CONSTRAINT goes to the
+        ``pre_commands`` of the table. Other dialects have no such constraint.
+
+        Args:
+            item: Column dictionary.
+            table_dict: Table command dictionary.
+
+        Returns:
+            bool: True if a DROP CONSTRAINT was added.
+        """
+        schema_name, table_name, column_name = item['schema_name'], item['table_name'], item['entity_name']
+        actual = self.sqlStructure['root']['schemas'][schema_name]['tables'][table_name]['columns'][column_name]
+        if not actual['attributes'].get('sqldefault'):
+            return False
+        adapter = self.db.adapter
+        constraint_name = adapter.default_constraint(schema_name, table_name, column_name)
+        if not constraint_name:
+            return False
+        drop_sql = adapter.struct_drop_constraint_sql(
+            constraint_name=constraint_name, schema_name=schema_name, table_name=table_name)
+        table_dict.setdefault('pre_commands', []).append(f'ALTER TABLE {self.tableSqlName(item)} {drop_sql}')
+        return True
+
+    def drop_and_restore_column_default(self, item, table_dict):
+        """Drop the DEFAULT constraint before a type change and add the desired default after it.
+
+        Args:
+            item: Column dictionary with the desired attributes.
+            table_dict: Table command dictionary.
+        """
+        default = item['attributes'].get('sqldefault')
+        if self.drop_column_default(item, table_dict) and default:
+            self.add_post_command(
+                item['schema_name'], item['table_name'],
+                f"ALTER TABLE {self.tableSqlName(item)} "
+                f"{self.db.adapter.writer.add_default_sql(item['entity_name'], default)}")
 
     def changed_index(self, item=None, changed_attribute=None,
                       oldvalue=None, newvalue=None, **kwargs):
@@ -1136,6 +1180,7 @@ class CommandBuilderMixin:
             return
         table_dict = self.schema_tables(item['schema_name'])[item['table_name']]
         entity_name = item['entity_name']
+        self.drop_column_default(item, table_dict)
         table_dict['columns'][entity_name]['command'] = f'DROP COLUMN {self.db.adapter.adaptSqlName(entity_name)}'
         if self.serial_sequence(item):
             self.add_post_command(

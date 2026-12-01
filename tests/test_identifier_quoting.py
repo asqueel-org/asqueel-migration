@@ -29,7 +29,9 @@ def test_writer_quotes_model_identifiers_without_changing_expressions(writer_cla
     assert writer.table_fullname('s"x', 't"x') == '"s""x"."t""x"'
     definition = writer.column_sql_definition('c"x', 'T', default="'a b'", extra_sql='COLLATE "C"')
     assert definition.startswith('"c""x" ')
-    assert definition.endswith('DEFAULT \'a b\' COLLATE "C"')
+    # MySQL writes the default of a text column as an expression (error 1101).
+    default = "DEFAULT ('a b')" if writer_class is MysqlWriter else "DEFAULT 'a b'"
+    assert definition.endswith(f'{default} COLLATE "C"')
     assert writer.constraint_sql('u"x', 'UNIQUE', ['c"x']) == (
         'CONSTRAINT "u""x" UNIQUE ("c""x")'
     )

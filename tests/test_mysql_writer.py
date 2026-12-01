@@ -41,6 +41,12 @@ class TestTypeMap:
         )
         assert sql == '"code" varchar(12) DEFAULT \'x\' NOT NULL'
 
+    @pytest.mark.parametrize('dtype, sql_type', [('T', 'text'), ('O', 'blob'), ('jsonb', 'json')])
+    def test_column_definition_expression_default(self, dtype, sql_type):
+        # MySQL refuses a literal default on text, blob and json (error 1101).
+        sql = self.w.column_sql_definition('note', dtype, notnull=True, default="'x'")
+        assert sql == f'"note" {sql_type} DEFAULT (\'x\') NOT NULL'
+
 
 class TestDdlFragments:
     def setup_method(self):

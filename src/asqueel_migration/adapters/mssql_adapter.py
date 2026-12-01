@@ -131,6 +131,25 @@ class MssqlAdapter(BaseAdapter):
             self.database.commit()
         return None
 
+    def default_constraint(self, schema_name, table_name, column_name):
+        """Return the name of the DEFAULT constraint of a column, or None.
+
+        SQL Server refuses DROP COLUMN and a type change in ALTER COLUMN
+        while a DEFAULT constraint uses the column.
+        """
+        def literal(value):
+            return "N'" + value.replace("'", "''") + "'"
+
+        try:
+            row = self.database.execute(
+                'SELECT dc.name FROM sys.default_constraints dc JOIN sys.columns c '
+                'ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id '
+                f"WHERE c.object_id = OBJECT_ID({literal(f'[{schema_name}].[{table_name}]')}) "
+                f'AND c.name = {literal(column_name)}').fetchone()
+        finally:
+            self.database.commit()
+        return row[0] if row else None
+
     # -- Introspection (delegated to MssqlReader) -----------------------------
 
     @property
