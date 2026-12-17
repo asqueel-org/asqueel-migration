@@ -241,6 +241,8 @@ def new_column_item(schema_name, table_name, column_name, attributes=None):
     Returns:
         dict: Column item with cleaned attributes.
     """
+    if attributes and attributes.get('dtype') == 'VEC' and 'size' in attributes:
+        attributes = {**attributes, 'size': vector_dimension(attributes['size'])}
     return {
         "entity": "column",
         "entity_name": column_name,
@@ -487,6 +489,17 @@ def hashed_name(schema, table, columns, obj_type='idx'):
     identifier = f"{schema}_{table}_{columns_str}_{obj_type}"
     hash_suffix = hashlib.md5(identifier.encode()).hexdigest()[:8]
     return f"{obj_type}_{hash_suffix}"
+
+
+def vector_dimension(size):
+    """Canonical pgvector dimension, or None for an unconstrained vector."""
+    if size is None:
+        return None
+    if isinstance(size, (int, str)) and re.fullmatch(r'[0-9]{1,5}', str(size)):
+        dimension = int(size)
+        if 1 <= dimension <= 16000:
+            return str(dimension)
+    raise ValueError(f'VEC size must be an integer from 1 to 16000, got {size!r}')
 
 
 def normalize_column_size(dtype, size):

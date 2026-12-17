@@ -55,7 +55,11 @@ SCHEMA_INFO_SQL = """
         t.table_name,
         c.column_name,
         CASE WHEN c.data_type = 'USER-DEFINED' THEN c.udt_name ELSE c.data_type END AS data_type,
-        c.character_maximum_length,
+        CASE WHEN c.udt_name = 'vector' THEN (
+            SELECT NULLIF(a.atttypmod, -1) FROM pg_catalog.pg_attribute a
+            WHERE a.attrelid = format('%%I.%%I', c.table_schema, c.table_name)::regclass
+              AND a.attnum = c.ordinal_position
+        ) ELSE c.character_maximum_length END,
         c.is_nullable,
         c.column_default,
         c.numeric_precision,
@@ -315,7 +319,7 @@ class PgReader(BaseReader):
                     col['size'] = f"0:{size}"
                 else:
                     dtype = col['dtype'] = 'T'
-            elif dtype == 'C':
+            elif dtype in ('C', 'VEC'):
                 size = col.pop('length', None)
                 if size is not None:
                     col['size'] = str(size)

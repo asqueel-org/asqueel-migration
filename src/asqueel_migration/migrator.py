@@ -327,6 +327,10 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
         writer = self.db.adapter.writer
         for column in table.get('columns', {}).values():
             attributes = column['attributes']
+            if attributes.get('dtype') == 'VEC' and 'vector' not in caps:
+                raise SqlMigrationError(
+                    f"VEC is supported only by PostgreSQL: {tablepath}.{column['entity_name']}"
+                )
             if not writer.TEXT_SIZE_STORED and attributes.get('dtype') in ('A', 'C', 'P', 'T', 'X', 'Z'):
                 # The dialect stores every text column as one type without length.
                 attributes['dtype'] = 'T'

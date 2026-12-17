@@ -26,11 +26,12 @@ perche' sono gli stessi che l'introspezione restituisce)::
     DHZ -> timestamp with time zone
     H  -> time without time zone
     HZ -> time with time zone
-    M  -> money   O -> bytea   TSV -> tsvector   VEC -> vector
+    M  -> money   O -> bytea   TSV -> tsvector   VEC -> vector or vector(size)
     serial -> serial8
     serial4 -> serial4
 """
 
+from asqueel_migration.structures import vector_dimension
 from asqueel_migration.writers.base_writer import BaseWriter
 
 # Mappatura dtype normalizzato -> tipo SQL PostgreSQL (legacy revTypesDict)
@@ -164,7 +165,7 @@ class PgWriter(BaseWriter):
     ALTER_USING = True
 
     CAPABILITIES = frozenset({
-        'extensions', 'event_triggers', 'functions', 'triggers', 'comments', 'serial4',
+        'extensions', 'event_triggers', 'functions', 'triggers', 'comments', 'serial4', 'vector',
         'foreign_keys', 'table_constraints', 'fk_deferrable',
         'index_where', 'index_method', 'index_tablespace',
         'index_with_options', 'alter_column_type', 'drop_constraint',
@@ -232,6 +233,9 @@ class PgWriter(BaseWriter):
         Returns:
             str: Tipo SQL PostgreSQL.
         """
+        if dtype == 'VEC':
+            dimension = vector_dimension(size)
+            return f'vector({dimension})' if dimension else 'vector'
         if dtype != 'N' and size:
             if ':' in size:
                 size = size.split(':')[1]
