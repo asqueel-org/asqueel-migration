@@ -178,19 +178,23 @@ INDEXES_SQL = """
         i.relname AS index_name,
         a.attname AS column_name,
         ix.indisunique AS is_unique,
-        ix.indoption[array_position(ix.indkey, a.attnum)] & 1 AS desc_order,
+        ix.indoption[pos.n] & 1 AS desc_order,
         am.amname AS index_method,
         spc.spcname AS tablespace,
         pg_get_expr(ix.indpred, t.oid) AS where_clause,
         i.reloptions AS with_options,
-        array_position(ix.indkey, a.attnum) AS ordinal_position,
+        pos.n AS ordinal_position,
         con.contype AS constraint_type,
-        ix.indexprs IS NOT NULL AS expressions
+        ix.indexprs IS NOT NULL AS expressions,
+        ns.nspname, opc.opcname, opc.opcdefault, pg_opclass_is_visible(opc.oid)
     FROM pg_class t
     JOIN pg_index ix ON t.oid = ix.indrelid
     JOIN pg_class i ON i.oid = ix.indexrelid
     JOIN pg_am am ON i.relam = am.oid
-    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(ix.indkey)
+    CROSS JOIN LATERAL generate_subscripts(ix.indkey, 1) AS pos(n)
+    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ix.indkey[pos.n]
+    LEFT JOIN pg_opclass opc ON opc.oid = ix.indclass[pos.n]
+    LEFT JOIN pg_namespace ns ON ns.oid = opc.opcnamespace
     JOIN pg_namespace n ON t.relnamespace = n.oid
     LEFT JOIN pg_tablespace spc ON i.reltablespace = spc.oid
     LEFT JOIN pg_constraint con ON con.conindid = i.oid
@@ -242,6 +246,7 @@ class PgReader(BaseReader):
 
     def __init__(self, connection_params=None):
         super().__init__(connection_params)
+        self.index_opclasses = {}
         self._conn = None
 
     def dbname(self):
@@ -410,11 +415,13 @@ class PgReader(BaseReader):
         return constraints
 
     def fetch_indexes(self, schemas):
+        self.index_opclasses.clear()
         indexes = defaultdict(dict)
         for row in self._fetch(INDEXES_SQL, (list(schemas),)):
             (schema_name, table_name, index_name, column_name, is_unique,
              desc_order, index_method, tablespace, where_clause,
-             with_options, _ordinal_position, constraint_type, expressions) = row
+             with_options, _ordinal_position, constraint_type, expressions,
+             namespace, opclass, default_class, visible) = row
             table_key = (schema_name, table_name)
             if index_name not in indexes[table_key]:
                 indexes[table_key][index_name] = {
@@ -429,6 +436,13 @@ class PgReader(BaseReader):
                 }
             sort_order = "DESC" if desc_order else None
             indexes[table_key][index_name]["columns"][column_name] = sort_order
+            if opclass:
+                qualified = f"{namespace}.{opclass}"
+                canonical = opclass if visible else qualified
+                key = (schema_name, table_name, index_name, column_name)
+                self.index_opclasses[key] = (qualified, canonical)
+                if not default_class:
+                    indexes[table_key][index_name].setdefault("opclasses", {})[column_name] = canonical
             if with_options:
                 for option in with_options:
                     key, value = option.split('=')

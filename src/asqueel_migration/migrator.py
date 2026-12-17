@@ -377,6 +377,17 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
                         self.record_skipped(
                             "fk_deferrable", f"'{key}' on {tablepath} relation {relation_name}", action="ignored"
                         )
+        for index in table.get('indexes', {}).values():
+            attrs = index['attributes']
+            if not attrs.get('opclasses'):
+                attrs.pop('opclasses', None)
+            elif 'index_opclasses' not in caps:
+                raise SqlMigrationError(f"Index opclasses require PostgreSQL: {tablepath}")
+            if 'index_opclasses' in caps:
+                if attrs.get('method') == 'btree':
+                    attrs.pop('method')
+                if attrs.get('with_options'):
+                    attrs['with_options'] = {k: str(v) for k, v in attrs['with_options'].items()}
         index_capabilities = (
             ('index_where', 'where'), ('index_method', 'method'),
             ('index_tablespace', 'tablespace'),
@@ -401,6 +412,24 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
         self.sqlStructure = reader.get_json_struct(self.db.get_dbname(), schemas=schemas)
         self.column_unique_objects = copy.deepcopy(reader.column_unique_objects)
         self._match_explicit_unique_indexes(reader)
+        if getattr(reader, 'index_opclasses', None):
+            self._match_index_opclasses(reader.index_opclasses)
+
+    def _match_index_opclasses(self, catalog):
+        """Match explicit defaults and qualified spellings only for the same catalog class."""
+        schemas = self.sqlStructure.get('root', {}).get('schemas', {})
+        for schema, definition in self.ormStructure['root']['schemas'].items():
+            tables = schemas.get(schema, {}).get('tables', {})
+            for table, desired in definition['tables'].items():
+                actual = tables.get(table, {}).get('indexes', {})
+                for key, index in desired.get('indexes', {}).items():
+                    if key not in actual:
+                        continue
+                    attrs = actual[key]['attributes']
+                    for col, name in index['attributes'].get('opclasses', {}).items():
+                        identity = (schema, table, attrs['index_name'], col)
+                        if name in catalog.get(identity, ()):
+                            attrs.setdefault('opclasses', {})[col] = name
 
     def _match_explicit_unique_indexes(self, reader):
         """Keep authored index declarations distinct from column unique=True.

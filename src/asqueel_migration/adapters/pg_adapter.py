@@ -124,11 +124,11 @@ class PgAdapter(BaseAdapter):
     def struct_create_index_sql(self, schema_name, table_name, columns,
                                 index_name=None, unique=False, method=None,
                                 with_options=None, tablespace=None,
-                                where=None):
+                                where=None, opclasses=None):
         return self.writer.create_index_sql(
             schema_name, table_name, columns,
             index_name=index_name, unique=unique, method=method,
-            with_options=with_options, tablespace=tablespace, where=where
+            with_options=with_options, tablespace=tablespace, where=where, opclasses=opclasses
         )
 
     def struct_create_extension_sql(self, extension_name):

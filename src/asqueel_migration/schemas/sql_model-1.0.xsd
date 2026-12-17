@@ -132,6 +132,7 @@
   <!-- One index column with an optional per-column sort order. -->
   <xs:complexType name="indexColumn">
     <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="opclass" type="xs:string"/>
     <xs:attribute name="sort" type="sortOrder"/>
   </xs:complexType>
 

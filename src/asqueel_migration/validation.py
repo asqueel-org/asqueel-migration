@@ -41,7 +41,14 @@ from importlib.resources import files
 from types import ModuleType
 
 from .exceptions import SqlValidationError
-from .structures import COL_JSON_KEYS, DTYPE_CODES, FORMAT_VERSION, hashed_name, vector_dimension
+from .structures import (
+    COL_JSON_KEYS,
+    DTYPE_CODES,
+    FORMAT_VERSION,
+    hashed_name,
+    validate_opclasses,
+    vector_dimension,
+)
 
 jsonschema: ModuleType | None
 try:
@@ -362,6 +369,10 @@ class StructureValidator:
         where = f"{table_where}.indexes.{entity_name}"
         attributes = index_item.get('attributes', {})
         index_columns = list((attributes.get('columns') or {}).keys())
+        try:
+            validate_opclasses(index_columns, attributes.get('opclasses', {}))
+        except ValueError as exc:
+            self.errors.append(f"{where}: {exc}")
         for column_name in index_columns:
             if column_name not in columns:
                 self.errors.append(

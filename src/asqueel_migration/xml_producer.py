@@ -245,6 +245,9 @@ class XmlStructureProducer:
         else:  # compact form: all default sort
             columns = dict.fromkeys(elem.get("columns").split(","))
         attrs = {"columns": columns}
+        opclasses = {c.get("name"): c.get("opclass") for c in col_children if "opclass" in c.attrib}
+        if opclasses:
+            attrs["opclasses"] = opclasses
         if _bool(elem.get("unique")):
             attrs["unique"] = True
         for key in ("method", "where", "tablespace"):
@@ -375,19 +378,22 @@ def struct_to_xml(structure, indent=True):
                 i_attrs = {"name": a["index_name"]}
                 if a.get("unique"):
                     i_attrs["unique"] = "true"
-                if a.get("method"):
-                    i_attrs["method"] = a["method"]
-                # sort order or WITH options need the expanded child form
-                if any(columns.values()) or with_options:
+                for key in ("method", "where", "tablespace"):
+                    if a.get(key):
+                        i_attrs[key] = a[key]
+                opclasses = a.get("opclasses", {})
+                if any(columns.values()) or with_options or opclasses:
                     i_el = ET.SubElement(t_el, f"{{{NS}}}index", i_attrs)
                     for col_name, sort in columns.items():
                         c = {"name": col_name}
+                        if col_name in opclasses:
+                            c["opclass"] = opclasses[col_name]
                         if sort:
                             c["sort"] = sort
                         ET.SubElement(i_el, f"{{{NS}}}column", c)
                     for key, value in with_options.items():
                         ET.SubElement(i_el, f"{{{NS}}}option",
-                                      {"key": key, "value": value})
+                                      {"key": key, "value": str(value)})
                 else:
                     i_attrs["columns"] = ",".join(columns)
                     ET.SubElement(t_el, f"{{{NS}}}index", i_attrs)
