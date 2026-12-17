@@ -1,6 +1,6 @@
 # Producer Guide — describing your database
 
-**Library**: 0.2.1 · **Structure contract**: `format_version = "1.0"`
+**Library**: {sub-ref}`release` · **Structure contract**: `format_version = "1.0"`
 
 asqueel-migration is ORM-agnostic: it never reads your model. You
 describe the desired database in one of three input formats, the
@@ -133,7 +133,7 @@ A plan contains:
 | `sql` | Commands proposed for execution |
 | `warnings` | Diagnostics, including features the target cannot represent |
 | `skipped` | Unsupported features or operations omitted from the plan (legacy strings) |
-| `skipped_changes` | Structured omissions: `capability`, `context`, `warning` (unreleased after 0.2.1) |
+| `skipped_changes` | Structured omissions: `capability`, `context`, `warning` |
 | `empty` | No SQL is planned and no generated expression changed; check `skipped` as well |
 
 Both functions accept the `SqlMigrator` options `force`, `backup` and
@@ -635,10 +635,11 @@ not certify structural equality or the absence of unsupported features.
 ## Dialect support
 
 See the [capability matrix](capabilities.md), [known limits](known_limits.md) and
-[development/release checks](maintenance.md). Features marked unreleased are
-not present in the published 0.2.1 package.
+[development/release checks](maintenance.md). Use the
+[stable guide](https://asqueel-migration.readthedocs.io/en/stable/producer_guide.html)
+for the published release. The latest guide tracks `main`.
 
-## PostgreSQL 32-bit generated keys (unreleased)
+## PostgreSQL 32-bit generated keys
 
 Declare `{"name": "id", "dtype": "serial4"}` on a table with `"pkey": "id"`.
 The equivalent XML is `<column name="id" dtype="serial4"/>`. Both producers

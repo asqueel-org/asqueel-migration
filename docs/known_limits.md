@@ -1,7 +1,7 @@
 # Known limits
 
-These limits apply to the current development branch; the capability matrix
-marks features not yet released in 0.2.1.
+These limits apply to Asqueel Migration {sub-ref}`release`. See the
+[capability matrix](capabilities.md) for dialect support.
 
 ## Additive comparison, removals and renames
 
@@ -148,8 +148,7 @@ Legacy `I` declarations can still adopt existing SERIAL4 columns without changin
 them. An `I` declaration on a fresh database remains a plain integer without
 auto-generation. A plain integer without a sequence default is not SERIAL4.
 The new declaration is PostgreSQL-only and cannot override `size` or `sqldefault`.
-This feature is unreleased after 0.2.1 and requires the coordinated Asqueel grammar
-update when used through `AsqueelDb`.
+When using `AsqueelDb`, check that its grammar accepts `serial4`.
 
 Automatic conversions to/from `serial4` are rejected, including empty columns
 and `force`/`backup` modes; adopting SERIAL4 as `I` is the compatibility exception.
