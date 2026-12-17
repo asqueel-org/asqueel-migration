@@ -112,7 +112,11 @@ class StructureValidator:
             for schema_path, schema_item in self.normalize_collection(root, container, 'root'):
                 if container != 'schemas':
                     continue
+                if 'functions' in schema_item:
+                    self.normalize_collection(schema_item, 'functions', schema_path)
                 for table_path, table_item in self.normalize_collection(schema_item, 'tables', schema_path):
+                    if 'triggers' in table_item:
+                        self.normalize_collection(table_item, 'triggers', table_path)
                     table_item.setdefault('attributes', {})
                     for table_container in TABLE_CONTAINERS:
                         self.normalize_collection(table_item, table_container, table_path)
@@ -148,6 +152,9 @@ class StructureValidator:
 
     def check_root(self, root):
         self._current_root = root
+        prefix = root.get('program_prefix', '')
+        if 'program_prefix' in root and (not isinstance(prefix, str) or not prefix.strip()):
+            self.errors.append('program_prefix must be a non-empty string')
         if root.get('entity') != 'db':
             self.errors.append("root: entity must be 'db'")
         if not root.get('entity_name'):
@@ -160,6 +167,55 @@ class StructureValidator:
         """Root being validated (set by :meth:`check_root`)."""
         return self._current_root
 
+    def check_programs(self, owner, collection, schema, table=None):
+        for key, item in owner.get(collection, {}).items():
+            path = f'{schema}.{table or ""}.{collection}.{key}'
+            if not isinstance(key, str) or not key:
+                self.errors.append(f'{path}: expected a non-empty program name')
+                continue
+            prefix = self.current_root.get('program_prefix')
+            if isinstance(prefix, str) and not key.startswith(prefix):
+                self.errors.append(f'{path}: outside program_prefix')
+            attrs = item.get('attributes', {})
+            if (item.get('entity') != collection[:-1] or item.get('entity_name') != key
+                    or item.get('schema_name') != schema or item.get('table_name') != table):
+                self.errors.append(f'{path}: identity must match its parent and key')
+            if collection == 'functions':
+                required = ('language', 'return_type', 'body', 'volatility', 'security')
+                allowed = {*required, 'arguments', 'identity_arguments'}
+                identity = attrs.get('identity_arguments', attrs.get('arguments'))
+                if (not isinstance(identity, str) or not isinstance(attrs.get('arguments'), str)
+                        or not key.endswith(f'({identity})') or not key.removesuffix(f'({identity})')):
+                    self.errors.append(f'{path}: expected name(identity_arguments)')
+                if (attrs.get('language') not in ('sql', 'plpgsql')
+                        or attrs.get('security') not in ('INVOKER', 'DEFINER')
+                        or attrs.get('volatility') not in ('IMMUTABLE', 'STABLE', 'VOLATILE')):
+                    self.errors.append(f'{path}: invalid language, security or volatility')
+            else:
+                required = ('timing', 'function_schema', 'function_name', 'for_each', 'enabled')
+                allowed = {*required, 'events', 'arguments', 'condition'}
+                events = attrs.get('events')
+                arguments = attrs.get('arguments')
+                if (not isinstance(events, list) or not events
+                        or any(e not in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE') for e in events)
+                        or events != sorted(set(events))
+                        or ('TRUNCATE' in events and attrs.get('for_each') == 'ROW')
+                        or attrs.get('timing') not in ('BEFORE', 'AFTER')
+                        or attrs.get('for_each') not in ('ROW', 'STATEMENT')
+                        or attrs.get('enabled') not in ('O', 'D', 'A', 'R')):
+                    self.errors.append(f'{path}: invalid trigger timing, events, scope or enabled mode')
+                if not isinstance(arguments, list) or any(not isinstance(a, str) for a in arguments):
+                    self.errors.append(f'{path}: arguments must be a list of strings')
+                if 'condition' in attrs:
+                    required += ('condition',)
+                if 'on_change_sql' in item and not isinstance(item['on_change_sql'], str):
+                    self.errors.append(f'{path}: on_change_sql must be SQL text')
+            if set(attrs) - allowed:
+                self.errors.append(f'{path}: unknown attributes {sorted(set(attrs) - allowed)}')
+            for name in required:
+                if not isinstance(attrs.get(name), str) or not attrs[name].strip():
+                    self.errors.append(f'{path}: missing or invalid {name}')
+
     def check_schema(self, schema_name, schema_item):
         where = f"schemas.{schema_name}"
         if not isinstance(schema_item, dict):
@@ -167,6 +223,7 @@ class StructureValidator:
             return
         if schema_item.get('entity_name') != schema_name:
             self.errors.append(f"{where}: entity_name must equal its key")
+        self.check_programs(schema_item, 'functions', schema_name)
         for table_name, table_item in schema_item['tables'].items():
             self.check_table(schema_name, table_name, table_item)
 
@@ -175,6 +232,7 @@ class StructureValidator:
         if not isinstance(table_item, dict):
             self.errors.append(f"{where}: must be a dict")
             return
+        self.check_programs(table_item, 'triggers', schema_name, table_name)
         columns = table_item['columns']
         pkeys = table_item['attributes'].get('pkeys')
         if pkeys:

@@ -26,7 +26,9 @@ implemented migration path. Every removal (**D**) requires
 | Extension | Yes | Yes | — | — |
 | Table/column comment | Yes | Yes | Replace | — |
 | Event trigger | Yes | — | — | — |
-| View, routine, table trigger, custom type, standalone sequence | — | — | — | — |
+| SQL and PL/pgSQL functions | Yes | Yes | ALTER or replace | Opt-in |
+| Table trigger | Yes | Yes | Rebuild | Opt-in |
+| View, procedure, custom type, standalone sequence | — | — | — | — |
 
 Foreign key deferral and index method, predicate, tablespace and storage options
 are represented. Type conversion depends on the conversion matrix and existing

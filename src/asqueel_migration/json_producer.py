@@ -46,11 +46,13 @@ from .structures import (
     new_constraint_item,
     new_event_trigger_item,
     new_extension_item,
+    new_function_item,
     new_index_item,
     new_relation_item,
     new_schema_item,
     new_structure_root,
     new_table_item,
+    new_trigger_item,
     normalize_column_size,
 )
 
@@ -72,6 +74,8 @@ class JsonStructureProducer:
         """Build the complete normalized JSON structure from the human JSON."""
         structure = new_structure_root(self.source.get("db"))
         root = structure["root"]
+        if "program_prefix" in self.source:
+            root["program_prefix"] = self.source["program_prefix"]
         for schema in self.source.get("schemas", []):
             self._fill_schema(root, schema)
         for extension_name in self.source.get("extensions", []):
@@ -89,12 +93,29 @@ class JsonStructureProducer:
     def _fill_schema(self, root, schema):
         schema_name = schema.get("name")
         root["schemas"][schema_name] = new_schema_item(schema_name)
+        if "functions" in schema:
+            functions = root["schemas"][schema_name]["functions"] = {}
+            for entry in schema["functions"]:
+                name, attrs = entry["name"], {k: v for k, v in entry.items() if k != "name"}
+                item = new_function_item(schema_name, name, attrs)
+                if item["entity_name"] in functions:
+                    raise ValueError(f"Duplicate function {name}")
+                functions[item["entity_name"]] = item
         for table in schema.get("tables", []):
             self._fill_table(root, schema_name, table)
 
     def _fill_table(self, root, schema_name, table):
         table_name = table.get("name")
         table_item = new_table_item(schema_name, table_name)
+        if "triggers" in table:
+            triggers = table_item["triggers"] = {}
+            for entry in table["triggers"]:
+                attrs = {k: v for k, v in entry.items() if k not in ("name", "on_change_sql")}
+                name = entry["name"]
+                if name in triggers:
+                    raise ValueError(f"Duplicate trigger {name}")
+                triggers[name] = new_trigger_item(schema_name, table_name, name, attrs,
+                                                  on_change_sql=entry.get("on_change_sql"))
         pkey = table.get("pkey")
         if pkey:
             table_item["attributes"]["pkeys"] = pkey

@@ -78,6 +78,8 @@ class BaseReader(ABC):
                 fetched['indexes'] = self.fetch_indexes(schemas)
                 fetched['extensions'] = self.fetch_extensions()
                 fetched['event_triggers'] = self.fetch_event_triggers()
+                if hasattr(self, 'fetch_programs'):
+                    fetched['programs'] = self.fetch_programs(schemas)
         except NonExistingDbException:
             return {}
         finally:

@@ -6,6 +6,17 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-17
+
+### Added
+
+- PostgreSQL support for SQL and PL/pgSQL functions, overloads and table triggers in
+  normalized JSON, human JSON and XML. The reviewed migration plan includes
+  program changes and optional transactional backfills.
+- Optional name prefix to scope managed functions and triggers. Existing
+  recipes without program declarations leave these objects unmanaged.
+  Removing programs requires explicit removal permission.
+
 ## [0.4.0] — 2026-11-29
 
 ### Changed

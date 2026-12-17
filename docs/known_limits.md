@@ -166,7 +166,16 @@ existing engine limitation, not addressed by the SQLite changes.
 
 ## Other contract boundaries
 
-Views, routines, table triggers, custom types and standalone sequences remain
+PostgreSQL supports ordinary SQL and PL/pgSQL functions with string bodies
+and BEFORE/AFTER user triggers for rows and statements. Functions with SET
+options, STRICT, LEAKPROOF, parallel safety or nondefault cost/row estimates
+are excluded from introspection. Declaring a conflicting signature will fail
+at creation instead of replacing its special settings. SQL-standard
+BEGIN ATOMIC bodies, extension members, internal and constraint triggers,
+transition tables, UPDATE OF lists and partition trigger clones are excluded.
+Use canonical PostgreSQL spellings to avoid repeated changes.
+
+Views, procedures, custom types and standalone sequences remain
 design proposals. Event trigger creation is not implemented even though the
 structure can represent it. The CLI drives PostgreSQL through `SqlMigrator` and
 does not yet accept a reviewed `plan_id`; use `plan_migration`/`apply_migration`

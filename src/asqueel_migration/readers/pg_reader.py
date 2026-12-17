@@ -431,6 +431,62 @@ class PgReader(BaseReader):
                     indexes[table_key][index_name]["with_options"][key.strip()] = value.strip()
         return indexes
 
+    def fetch_programs(self, schemas):
+        """Read ordinary functions and user triggers, excluding extension members."""
+        functions = self._fetch("""
+            SELECT n.nspname, p.proname, oidvectortypes(p.proargtypes),
+                   pg_get_function_arguments(p.oid), pg_get_function_result(p.oid),
+                   l.lanname, p.prosrc, p.provolatile, p.prosecdef
+            FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+            JOIN pg_language l ON l.oid=p.prolang
+            WHERE n.nspname=ANY(%s) AND p.prokind='f' AND l.lanname IN ('sql','plpgsql')
+              AND p.proconfig IS NULL AND NOT p.proisstrict AND NOT p.proleakproof
+              AND p.proparallel='u' AND p.procost=100 AND (NOT p.proretset OR p.prorows=1000)
+              AND p.prosrc <> '' AND NOT EXISTS (
+                SELECT FROM pg_depend d WHERE d.classid='pg_proc'::regclass
+                AND d.objid=p.oid AND d.deptype='e')
+            ORDER BY 1,2,3
+        """, (list(schemas),))
+        triggers = self._fetch("""
+            SELECT n.nspname, c.relname, t.tgname, t.tgtype, f.nspname, p.proname,
+                   t.tgenabled, t.tgargs, CASE WHEN t.tgqual IS NOT NULL
+                        THEN pg_get_triggerdef(t.oid, true) END
+            FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
+            JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+            JOIN pg_namespace f ON f.oid=p.pronamespace
+            WHERE n.nspname=ANY(%s) AND NOT t.tgisinternal AND t.tgconstraint=0
+              AND t.tgparentid=0 AND t.tgattr=''::int2vector AND t.tgtype & 64=0
+              AND t.tgoldtable IS NULL AND t.tgnewtable IS NULL
+              AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_trigger'::regclass
+                              AND d.objid=t.oid AND d.deptype='e')
+            ORDER BY 1,2,3
+        """, (list(schemas),))
+        return functions, triggers
+
+    def process_programs(self, data, **kwargs):
+        from ..structures import new_function_item, new_schema_item, new_trigger_item
+        functions, triggers = data
+        for schema, name, identity, args, result, lang, body, volatility, definer in functions:
+            item = new_function_item(schema, name, {
+                'identity_arguments': identity, 'arguments': args, 'return_type': result, 'language': lang,
+                'body': body, 'volatility': {'i': 'IMMUTABLE', 's': 'STABLE', 'v': 'VOLATILE'}[volatility],
+                'security': 'DEFINER' if definer else 'INVOKER'})
+            owner = self.json_schemas.setdefault(schema, new_schema_item(schema))
+            owner.setdefault('functions', {})[item['entity_name']] = item
+        for schema, table, name, flags, namespace, function, enabled, args, definition in triggers:
+            owner = self.json_schemas.get(schema, {}).get('tables', {}).get(table)
+            if owner is None:
+                continue
+            events = ((4, 'INSERT'), (8, 'DELETE'), (16, 'UPDATE'), (32, 'TRUNCATE'))
+            attrs = {'timing': 'BEFORE' if flags & 2 else 'AFTER',
+                     'for_each': 'ROW' if flags & 1 else 'STATEMENT',
+                     'events': [event for bit, event in events if flags & bit],
+                     'function_schema': namespace, 'function_name': function, 'enabled': enabled,
+                     'arguments': bytes(args).decode().split('\x00')[:-1]}
+            if definition:
+                attrs['condition'] = definition.split(' WHEN (', 1)[1].rsplit(') EXECUTE ', 1)[0]
+            owner.setdefault('triggers', {})[name] = new_trigger_item(schema, table, name, attrs)
+
     def fetch_extensions(self):
         extensions = {}
         for row in self._fetch(EXTENSIONS_SQL, ()):

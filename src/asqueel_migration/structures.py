@@ -60,7 +60,9 @@ DTYPE_CODES = (
 
 ENTITY_TREE = {
     'schemas': {
+        'functions': None,
         'tables': {
+            'triggers': None,
             'columns': None,
             'relations': None,
             'constraints': None,
@@ -130,6 +132,33 @@ def new_schema_item(schema_name):
         'tables': {},
         'schema_name': schema_name,
     }
+
+
+def new_function_item(schema_name, function_name, attributes=None):
+    """Build a PostgreSQL function keyed by its input type signature."""
+    attrs = {'language': 'plpgsql', 'arguments': '', 'volatility': 'VOLATILE',
+             'security': 'INVOKER', **(attributes or {})}
+    for key in ('volatility', 'security'):
+        attrs[key] = attrs[key].upper()
+    identity = attrs.get('identity_arguments', attrs['arguments'])
+    if identity == attrs['arguments']:
+        attrs.pop('identity_arguments', None)
+    return {'entity': 'function', 'entity_name': f'{function_name}({identity})',
+            'schema_name': schema_name, 'attributes': attrs}
+
+
+def new_trigger_item(schema_name, table_name, trigger_name, attributes=None, *, on_change_sql=None):
+    """Build a named PostgreSQL table trigger. Optional SQL runs after installation."""
+    attrs = {'timing': 'AFTER', 'for_each': 'ROW', 'function_schema': schema_name,
+             'arguments': [], 'enabled': 'O', **(attributes or {})}
+    for key in ('timing', 'for_each'):
+        attrs[key] = attrs[key].upper()
+    attrs['events'] = sorted(e.upper() for e in attrs.get('events', []))
+    item = {'entity': 'trigger', 'entity_name': trigger_name, 'schema_name': schema_name,
+            'table_name': table_name, 'attributes': attrs}
+    if on_change_sql:
+        item['on_change_sql'] = on_change_sql
+    return item
 
 
 def new_extension_item(extension_name):

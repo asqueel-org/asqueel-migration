@@ -8,7 +8,7 @@ The changelog's Unreleased section describes changes after that baseline.
 | M0 — parity audit | Completed; historical record | `02_legacy_parity_audit.md` |
 | M1 — legacy test port | Implemented | `tests/test_migration_pg.py`, `tests/test_migration_modes_pg.py`, `docs/legacy_test_alignment.md`; five dormant feature tests remain skipped |
 | M2 — JSON contract | Implemented | Version 1.0 JSON Schema, semantic validator, JSON/XML producers, producer guide |
-| M2.5 — extended entities | Wave 0 implemented on supporting dialects; waves 1–3 proposed | CHECK/comments exist; views, routines, table triggers, custom types and standalone sequences are not implemented |
+| M2.5 — extended entities | Wave 0 plus PostgreSQL functions and table triggers from Wave 2 | See tests/test_pg_programs.py. Views, procedures, custom types and standalone sequences remain proposals. |
 | M3 — multiple databases | Four adapters implemented with differing capabilities | PostgreSQL, SQLite, MySQL, SQL Server; see public capability matrix, not the original planned sequence |
 | M4 — consumers | Asqueel and DB Manager integrated; legacy Genropy rollout not asserted | Native plan/apply contracts and separate server package; consumer suites must remain green |
 | Hardening | In progress | Reviewed plans, source snapshots and atomic target DDL exist; unsupported transformations remain explicit |

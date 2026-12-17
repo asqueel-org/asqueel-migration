@@ -107,7 +107,8 @@ class ExecutorMixin:
 
         removals = dbitem.get('removals', {})
         # Foreign keys are dropped first: a removed index or table may need it gone.
-        command_list = list(removals.get('relations', []))
+        command_list = list(dbitem.get('drop_triggers', {}).values())
+        command_list += removals.get('relations', [])
         relation_command_list = []
 
         # Process each schema
@@ -132,6 +133,11 @@ class ExecutorMixin:
         command_list += relation_command_list
         # Removed tables are dropped after every other change.
         command_list += removals.get('table_commands', [])
+        # A dropped table can own a trigger referencing a removed function.
+        command_list += dbitem.get('drop_functions', {}).values()
+        command_list += dbitem.get('functions', {}).values()
+        command_list += dbitem.get('triggers', {}).values()
+        command_list += dbitem.get('program_hooks', [])
         self.sql_commands['build_commands'] = '\n'.join(command_list)
 
         ordered_phases = (
