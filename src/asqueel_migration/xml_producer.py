@@ -40,11 +40,13 @@ from .structures import (
     new_constraint_item,
     new_event_trigger_item,
     new_extension_item,
+    new_function_item,
     new_index_item,
     new_relation_item,
     new_schema_item,
     new_structure_root,
     new_table_item,
+    new_trigger_item,
     normalize_column_size,
 )
 
@@ -84,6 +86,8 @@ class XmlStructureProducer:
         """Build the complete normalized JSON structure from the XML."""
         structure = new_structure_root(self.root.get("name"))
         root = structure["root"]
+        if "program_prefix" in self.root.attrib:
+            root["program_prefix"] = self.root.get("program_prefix")
         for elem in self.root:
             tag = _tag(elem)
             if tag == "schema":
@@ -104,7 +108,18 @@ class XmlStructureProducer:
     def _fill_schema(self, root, schema_elem):
         schema_name = schema_elem.get("name")
         root["schemas"][schema_name] = new_schema_item(schema_name)
+        if _bool(schema_elem.get("manage_functions")):
+            root["schemas"][schema_name]["functions"] = {}
         for table_elem in schema_elem:
+            if _tag(table_elem) == "function":
+                attrs = dict(table_elem.attrib)
+                name = attrs.pop("name")
+                attrs["body"] = table_elem.text or ""
+                item = new_function_item(schema_name, name, attrs)
+                functions = root["schemas"][schema_name].setdefault("functions", {})
+                if item["entity_name"] in functions:
+                    raise ValueError(f"Duplicate function {name}")
+                functions[item["entity_name"]] = item
             if _tag(table_elem) == "table":
                 self._fill_table(root, schema_name, table_elem)
 
@@ -119,6 +134,8 @@ class XmlStructureProducer:
         root["schemas"][schema_name]["tables"][table_name] = table
 
         pkey_cols = pkey.split(",") if pkey else []
+        if _bool(table_elem.get("manage_triggers")):
+            table["triggers"] = {}
         for child in table_elem:
             tag = _tag(child)
             if tag == "column":
@@ -126,6 +143,16 @@ class XmlStructureProducer:
             elif tag == "relation":  # table-level (multi-column) FK
                 columns = child.get("columns").split(",")
                 self._add_relation(table, schema_name, table_name, columns, child)
+            elif tag == "trigger":
+                attrs = dict(child.attrib)
+                name = attrs.pop("name")
+                attrs["events"] = attrs["events"].split()
+                attrs["arguments"] = [arg.text or "" for arg in child if _tag(arg) == "argument"]
+                hook = next((arg.text for arg in child if _tag(arg) == "on_change_sql"), None)
+                triggers = table.setdefault("triggers", {})
+                if name in triggers:
+                    raise ValueError(f"Duplicate trigger {name}")
+                triggers[name] = new_trigger_item(schema_name, table_name, name, attrs, on_change_sql=hook)
             elif tag == "constraint":
                 self._fill_constraint(table, schema_name, table_name, child)
             elif tag == "index":
@@ -257,8 +284,18 @@ def struct_to_xml(structure, indent=True):
     root = structure["root"]
     ET.register_namespace("", NS)
     db = ET.Element(f"{{{NS}}}db", {"name": root.get("entity_name", "")})
+    if "program_prefix" in root:
+        db.set("program_prefix", root["program_prefix"])
     for schema_name, schema in root.get("schemas", {}).items():
         s_el = ET.SubElement(db, f"{{{NS}}}schema", {"name": schema_name})
+        if schema.get("functions") == {}:
+            s_el.set("manage_functions", "true")
+        for signature, function in schema.get("functions", {}).items():
+            attrs = dict(function["attributes"])
+            body = attrs.pop("body")
+            identity = attrs.get("identity_arguments", attrs["arguments"])
+            attrs["name"] = signature.removesuffix(f"({identity})")
+            ET.SubElement(s_el, f"{{{NS}}}function", attrs).text = body
         for table_name, table in schema.get("tables", {}).items():
             t_attrs = {"name": table_name}
             table_attributes = table.get("attributes", {})
@@ -268,6 +305,18 @@ def struct_to_xml(structure, indent=True):
                 t_attrs["comment"] = table_attributes["comment"]
             t_el = ET.SubElement(s_el, f"{{{NS}}}table", t_attrs)
 
+            if table.get("triggers") == {}:
+                t_el.set("manage_triggers", "true")
+            for name, trigger in table.get("triggers", {}).items():
+                attrs = dict(trigger["attributes"])
+                attrs["name"] = name
+                attrs["events"] = " ".join(attrs["events"])
+                args = attrs.pop("arguments")
+                trig = ET.SubElement(t_el, f"{{{NS}}}trigger", attrs)
+                for arg in args:
+                    ET.SubElement(trig, f"{{{NS}}}argument").text = arg
+                if "on_change_sql" in trigger:
+                    ET.SubElement(trig, f"{{{NS}}}on_change_sql").text = trigger["on_change_sql"]
             rel_by_col = {}
             multi_col_rels = []
             for rel in table.get("relations", {}).values():

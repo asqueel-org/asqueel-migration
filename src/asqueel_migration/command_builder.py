@@ -183,6 +183,8 @@ class CommandBuilderMixin:
         self.commands['db']['schemas'][schema_name]['command'] = (
             self.db.adapter.createSchemaSql(schema_name)
         )
+        for function in item.get('functions', {}).values():
+            self.added_function(function)
         for table in item['tables'].values():
             self.added_table(item=table)
 
@@ -230,6 +232,8 @@ class CommandBuilderMixin:
 
         joined_substatements = ',\n '.join(substatements)
         sql = f"CREATE TABLE {sqltablename}(\n {joined_substatements}\n);"
+        for trigger in item.get('triggers', {}).values():
+            self.added_trigger(trigger)
         self.schema_tables(item['schema_name'])[item['table_name']]['command'] = sql
 
         # Comments are standalone statements emitted after the table commands
@@ -366,6 +370,86 @@ class CommandBuilderMixin:
         constraints_dict[item['entity_name']] = {
             "command": f'ADD {sql}'
         }
+
+    def prepare_programs(self):
+        """Opt-in containers: legacy models never claim unrelated routines or triggers."""
+        self.program_hooks = {}
+        prefix = self.ormStructure['root'].pop('program_prefix', None)
+        live = (self.sqlStructure or {}).get('root', {}).get('schemas', {})
+        for schema, owner in self.ormStructure['root']['schemas'].items():
+            current = live.get(schema, {})
+            for obj, old, kind in [(owner, current, 'functions'), *(
+                (table, current.get('tables', {}).get(name, {}), 'triggers')
+                for name, table in owner['tables'].items()
+            )]:
+                if prefix and old.get(kind):
+                    old[kind] = {k: v for k, v in old[kind].items() if k.startswith(prefix)}
+                    if old[kind]:
+                        obj.setdefault(kind, {})
+                        remaining = old[kind].keys() - obj[kind].keys()
+                        if remaining and self.removeDisabled:
+                            self.warnings.append(
+                                f"{schema}: {kind} still active without allow_removals: {sorted(remaining)}")
+                if kind not in obj:
+                    # No declaration means this collection is outside the managed model.
+                    old.pop(kind, None)
+                    continue
+                if kind not in self.db.adapter.capabilities:
+                    if obj[kind]:
+                        self.record_skipped(kind, schema)
+                    obj.pop(kind)
+                    continue
+                if old:
+                    old.setdefault(kind, {})
+                if kind == 'triggers' and schema not in self.readOnly_schemas:
+                    for name, item in obj[kind].items():
+                        sql = item.pop('on_change_sql', None)
+                        if sql:
+                            self.program_hooks[schema, item['table_name'], name] = (item, sql)
+
+    def added_function(self, item, **kwargs):
+        key = (item['schema_name'], item['entity_name'])
+        self.commands['db']['functions'][key] = self.db.adapter.writer.create_function_sql(item)
+
+    def changed_function(self, item, **kwargs):
+        key = (item['schema_name'], item['entity_name'])
+        old = self.sqlStructure['root']['schemas'][key[0]]['functions'][key[1]]
+        if old['attributes']['return_type'] != item['attributes']['return_type']:
+            if self.removeDisabled:
+                self.record_skipped('function_return_type', f'{key}: explicit removal required')
+                return
+            self.removed_function(old)
+            self.added_function(item)
+        elif all(value == old['attributes'].get(field) for field, value in item['attributes'].items()
+                 if field not in ('volatility', 'security')):
+            self.commands['db']['functions'][key] = self.db.adapter.writer.alter_function_sql(item)
+        else:
+            self.commands['db']['functions'][key] = self.db.adapter.writer.create_function_sql(item, replace=True)
+
+    def removed_function(self, item, **kwargs):
+        key = (item['schema_name'], item['entity_name'])
+        self.commands['db']['drop_functions'][key] = self.db.adapter.writer.drop_function_sql(item)
+
+    def added_trigger(self, item, **kwargs):
+        key = (item['schema_name'], item['table_name'], item['entity_name'])
+        self.commands['db']['triggers'][key] = self.db.adapter.writer.create_trigger_sql(item)
+
+    def changed_trigger(self, item, **kwargs):
+        self.removed_trigger(item)
+        self.added_trigger(item)
+
+    def removed_trigger(self, item, **kwargs):
+        key = (item['schema_name'], item['table_name'], item['entity_name'])
+        self.commands['db']['drop_triggers'][key] = self.db.adapter.writer.drop_trigger_sql(item)
+
+    def plan_program_hooks(self):
+        """Backfill after all triggers are ready, once per changed trigger or function."""
+        commands = self.commands.get('db', {})
+        for key, (item, sql) in self.program_hooks.items():
+            a = item['attributes']
+            function = (a['function_schema'], a['function_name'] + '()')
+            if key in commands.get('triggers', {}) or function in commands.get('functions', {}):
+                commands.setdefault('program_hooks', []).append(sql.rstrip().rstrip(';') + ';')
 
     def added_extension(self, item=None, **kwargs):
         """Generate the CREATE EXTENSION command.

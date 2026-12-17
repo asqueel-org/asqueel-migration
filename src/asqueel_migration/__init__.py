@@ -51,16 +51,18 @@ from asqueel_migration.structures import (
     new_constraint_item,
     new_event_trigger_item,
     new_extension_item,
+    new_function_item,
     new_index_item,
     new_relation_item,
     new_schema_item,
     new_structure_root,
     new_table_item,
+    new_trigger_item,
 )
 from asqueel_migration.validation import StructureValidator
 from asqueel_migration.xml_producer import XmlStructureProducer, struct_to_xml
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "FORMAT_VERSION",
@@ -88,6 +90,8 @@ __all__ = [
     "new_constraint_item",
     "new_event_trigger_item",
     "new_extension_item",
+    "new_function_item",
+    "new_trigger_item",
     "new_index_item",
     "new_relation_item",
     "new_schema_item",

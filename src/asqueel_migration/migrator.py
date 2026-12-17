@@ -219,6 +219,7 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
         self._planned_backups = {}
         self._applied_backups = {}
         self.prepareStructures()
+        self.prepare_programs()
         self.commands = nested_defaultdict()
         self.sql_commands = {}
         for evt, kw in self.dictDifferChanges():
@@ -232,6 +233,7 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
             )
             handler(**kw)
         self.plan_table_removals()
+        self.plan_program_hooks()
 
         # Collect every changed column before rebuilding a table once.
         if 'lossless_column_conversion' in self.db.adapter.capabilities:

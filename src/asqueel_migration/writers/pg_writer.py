@@ -164,7 +164,7 @@ class PgWriter(BaseWriter):
     ALTER_USING = True
 
     CAPABILITIES = frozenset({
-        'extensions', 'event_triggers', 'comments', 'serial4',
+        'extensions', 'event_triggers', 'functions', 'triggers', 'comments', 'serial4',
         'foreign_keys', 'table_constraints', 'fk_deferrable',
         'index_where', 'index_method', 'index_tablespace',
         'index_with_options', 'alter_column_type', 'drop_constraint',
@@ -173,6 +173,54 @@ class PgWriter(BaseWriter):
 
     def __init__(self, connection_params=None):
         self.connection_params = connection_params
+
+    @staticmethod
+    def _program_literal(text):
+        return "E'" + text.replace('\\', '\\\\').replace("'", "''") + "'"
+
+    def _function_name(self, item):
+        attrs = item['attributes']
+        signature = attrs.get('identity_arguments', attrs['arguments'])
+        name = item['entity_name'].removesuffix(f'({signature})')
+        return self.quote_identifier(item['schema_name']) + '.' + self.quote_identifier(name)
+
+    def create_function_sql(self, item, *, replace=False):
+        a = item['attributes']
+        verb = 'CREATE OR REPLACE' if replace else 'CREATE'
+        return (f"{verb} FUNCTION {self._function_name(item)}({a['arguments']}) "
+                f"RETURNS {a['return_type']} LANGUAGE {self.quote_identifier(a['language'])} "
+                f"{a['volatility']} SECURITY {a['security']} AS {self._program_literal(a['body'])};")
+
+    def alter_function_sql(self, item):
+        a = item['attributes']
+        signature = a.get('identity_arguments', a['arguments'])
+        return (f"ALTER FUNCTION {self._function_name(item)}({signature}) "
+                f"{a['volatility']} SECURITY {a['security']};")
+
+    def drop_function_sql(self, item):
+        a = item['attributes']
+        signature = a.get('identity_arguments', a['arguments'])
+        return f"DROP FUNCTION {self._function_name(item)}({signature});"
+
+    def drop_trigger_sql(self, item):
+        q = self.quote_identifier
+        return f"DROP TRIGGER {q(item['entity_name'])} ON {q(item['schema_name'])}.{q(item['table_name'])};"
+
+    def create_trigger_sql(self, item):
+        q = self.quote_identifier
+        a = item['attributes']
+        name = q(item['entity_name'])
+        target = q(item['schema_name']) + '.' + q(item['table_name'])
+        function = q(a['function_schema']) + '.' + q(a['function_name'])
+        events = ' OR '.join(a['events'])
+        args = ', '.join(self._program_literal(arg) for arg in a['arguments'])
+        when = f" WHEN ({a['condition']})" if a.get('condition') else ''
+        sql = (f"CREATE TRIGGER {name} {a['timing']} {events} ON {target} "
+               f"FOR EACH {a['for_each']}{when} EXECUTE FUNCTION {function}({args});")
+        if a['enabled'] != 'O':
+            mode = {'D': 'DISABLE', 'A': 'ENABLE ALWAYS', 'R': 'ENABLE REPLICA'}[a['enabled']]
+            sql += f'\nALTER TABLE {target} {mode} TRIGGER {name};'
+        return sql
 
     def column_sql_type(self, dtype, size=None):
         """Restituisce il tipo SQL PostgreSQL per un dtype.

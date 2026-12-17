@@ -259,6 +259,69 @@ Top level:
 
 `extensions` and `event_triggers` are optional (PostgreSQL-oriented).
 
+### PostgreSQL functions and table triggers
+
+Functions belong to a schema. A trigger belongs to a table and names the
+function to call. The following human JSON uppercases a title before writing it.
+
+```json
+{
+  "db": "library",
+  "schemas": [{
+    "name": "app",
+    "functions": [{
+      "name": "normalize_title",
+      "language": "plpgsql",
+      "return_type": "trigger",
+      "body": "BEGIN NEW.title := upper(NEW.title); RETURN NEW; END;"
+    }],
+    "tables": [{
+      "name": "book",
+      "columns": [{"name": "title", "dtype": "T"}],
+      "triggers": [{
+        "name": "set_title",
+        "timing": "BEFORE",
+        "events": ["INSERT", "UPDATE"],
+        "for_each": "ROW",
+        "function_name": "normalize_title"
+      }]
+    }]
+  }]
+}
+```
+
+The Python factories are `new_function_item(schema, name, attributes)`
+and `new_trigger_item(schema, table, name, attributes, on_change_sql=...)`.
+Use their `entity_name` as the dictionary key. XML uses schema-level
+`<function>` with body text and table-level `<trigger>` with space-separated
+events, optional `<argument>` children and an optional `<on_change_sql>`.
+
+- Use PostgreSQL spelling for types and expressions. For an overload such as
+  `f(integer)`, set `arguments` to `integer`. For named parameters, supply
+  both `arguments` (such as `x integer`) and `identity_arguments` (such as
+  `integer`). The latter is the comma-separated input type list printed by
+  `oidvectortypes`. The trigger function must take no formal parameters and
+  return `trigger`. Trigger arguments are strings available through TG_ARGV.
+- Defaults are PL/pgSQL, VOLATILE, SECURITY INVOKER, AFTER ROW and the table's
+  schema for the target function. Set `function_schema` for another schema.
+  Valid events are INSERT, UPDATE, DELETE and statement-level TRUNCATE.
+  Use `condition` for a WHEN expression in PostgreSQL's pretty-printed form.
+  Enabled modes are O (origin), D (disabled), A (always) and R (replica).
+- The plan creates functions after tables and foreign keys, then installs
+  triggers. Function bodies are compared verbatim. Changes to volatility or
+  security alone use ALTER FUNCTION. A return type change requires explicit
+  removal permission. Trigger changes use DROP and CREATE in one transaction.
+  A trigger's optional `on_change_sql` runs after installation or a change
+  to its function, in the same transaction. Changing this SQL alone does
+  not schedule a data migration. Review trusted SQL before applying a plan.
+- Omitted collections leave existing objects alone. An explicit empty collection
+  requests removal with `allow_removals=True`. The optional database-level
+  `program_prefix` scopes both functions and triggers to a reserved name prefix
+  across the declared schemas and tables, including omitted collections.
+  Drops never use CASCADE. Check the entire removal plan before applying.
+- These objects require PostgreSQL. Unsupported dialects report skipped
+  capabilities. See [known limits](known_limits.md) for object coverage.
+
 ### Table
 
 ```text

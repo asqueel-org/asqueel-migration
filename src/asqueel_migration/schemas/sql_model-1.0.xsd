@@ -8,7 +8,7 @@
 
   Scope: the entities the migrator consumes today — db / schema / table /
   column / relation / constraint / index / extension. No semantic/application
-  attributes. Beyond-legacy entities (view/function/sequence/dbtype/trigger)
+  attributes. Beyond-legacy entities (view/sequence/dbtype)
   are out of scope until their migrator waves land.
 -->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -153,14 +153,45 @@
 
   <!-- ==== table ======================================================== -->
 
+  <xs:complexType name="function">
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="name" use="required"/>
+        <xs:attribute name="arguments"/>
+        <xs:attribute name="identity_arguments"/>
+        <xs:attribute name="return_type" use="required"/>
+        <xs:attribute name="language"/>
+        <xs:attribute name="volatility"/>
+        <xs:attribute name="security"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <xs:complexType name="trigger">
+    <xs:sequence>
+      <xs:element name="argument" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="on_change_sql" type="xs:string" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="name" use="required"/>
+    <xs:attribute name="function_name" use="required"/>
+    <xs:attribute name="function_schema"/>
+    <xs:attribute name="events" use="required"/>
+    <xs:attribute name="timing"/>
+    <xs:attribute name="for_each"/>
+    <xs:attribute name="enabled"/>
+    <xs:attribute name="condition"/>
+  </xs:complexType>
+
   <xs:complexType name="table">
     <xs:choice minOccurs="0" maxOccurs="unbounded">
       <xs:element name="column" type="column"/>
       <xs:element name="relation" type="relation"/>
+      <xs:element name="trigger" type="trigger"/>
       <xs:element name="constraint" type="constraint"/>
       <xs:element name="index" type="index"/>
     </xs:choice>
     <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="manage_triggers" type="xs:boolean"/>
     <xs:attribute name="pkey" type="columnList"/>
     <xs:attribute name="comment" type="xs:string"/>
   </xs:complexType>
@@ -169,9 +200,11 @@
 
   <xs:complexType name="schema">
     <xs:sequence>
+      <xs:element name="function" type="function" minOccurs="0" maxOccurs="unbounded"/>
       <xs:element name="table" type="table" minOccurs="0" maxOccurs="unbounded"/>
     </xs:sequence>
     <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="manage_functions" type="xs:boolean"/>
     <xs:attribute name="sqlschema" type="xs:string"/>
     <xs:attribute name="sqlprefix" type="xs:string"/>
   </xs:complexType>
@@ -198,6 +231,7 @@
         <xs:element name="event_trigger" type="event_trigger" minOccurs="0" maxOccurs="unbounded"/>
       </xs:sequence>
       <xs:attribute name="name" type="xs:string" use="required"/>
+      <xs:attribute name="program_prefix" type="xs:string"/>
     </xs:complexType>
 
     <!-- Name uniqueness (the collection_key="name" of the grammar). -->
