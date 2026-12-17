@@ -1,9 +1,8 @@
 # Dialect capabilities
 
-This page describes the current development branch. The SQLite `main`, legacy
-`TIMESTAMP`, fresh-table foreign key, composite UNIQUE and PostgreSQL `serial4`
-features are **unreleased**;
-0.2.1 does not include them. See the changelog before adopting these features.
+This matrix describes Asqueel Migration {sub-ref}`release`. See the
+[changelog](https://github.com/asqueel-org/asqueel-migration/blob/main/CHANGELOG.md)
+for changes between releases.
 
 The tables describe the migration engine, not everything the database itself
 supports. **I** = introspect, **C** = create, **A** = alter an existing object,

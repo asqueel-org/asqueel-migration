@@ -94,7 +94,7 @@ asqueel-migrate = "asqueel_migration.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/asqueel-org/asqueel-migration"
-Documentation = "https://github.com/asqueel-org/asqueel-migration/tree/main/docs"
+Documentation = "https://asqueel-migration.readthedocs.io/en/stable/"
 Repository = "https://github.com/asqueel-org/asqueel-migration"
 Issues = "https://github.com/asqueel-org/asqueel-migration/issues"
 

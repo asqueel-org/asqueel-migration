@@ -10,7 +10,7 @@ normalized JSON description of a database (the contract) against a live
 database and generate or apply the realignment SQL. ORM-agnostic by
 design — any producer that emits the JSON contract can drive it.
 
-Supported dialects: PostgreSQL, SQLite, MySQL, MSSQL.
+Supported dialects: PostgreSQL, SQLite, DuckDB, MySQL, MSSQL.
 
 The producer guide covers normalized input, reviewed ``plan_migration`` /
 ``apply_migration`` execution, connection ownership and the PostgreSQL CLI.

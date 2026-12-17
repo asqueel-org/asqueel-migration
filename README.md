@@ -55,7 +55,7 @@ SQLite needs no extra (stdlib driver). `all` includes all the extras listed abov
 
 ```python
 from asqueel_migration import (
-    JsonStructureProducer, PgDatabase, SqlMigrator, StructureValidator,
+    JsonStructureProducer, PgDatabase, apply_migration, plan_migration,
 )
 
 model = {
@@ -76,14 +76,16 @@ structure = JsonStructureProducer(model).get_json_struct()
 db = PgDatabase({"dbname": "mydb", "host": "localhost"},
                 application_schemas=["public"])
 # Pre-create mydb when using public; see docs/known_limits.md.
-migrator = SqlMigrator(db)
-migrator.ormStructure = StructureValidator().validate(structure)
-migrator.prepareMigrationCommands()
-print(migrator.getChanges())        # review the SQL...
-# migrator.applyChanges()           # ...or apply it
+try:
+    plan = plan_migration(db, structure)
+    print(plan["sql"], plan["warnings"])
+    # After reviewing the plan:
+    # apply_migration(db, structure, expected_plan=plan["plan_id"])
+finally:
+    db.closeConnection()
 ```
 
-Swap `PgDatabase` for `SqliteDatabase`, `MysqlDatabase` or
+Swap `PgDatabase` for `SqliteDatabase`, `DuckdbDatabase`, `MysqlDatabase` or
 `MssqlDatabase` for the other dialects.
 
 ## Describing the database
@@ -103,8 +105,7 @@ Three input formats, from the friendliest to the most technical:
 The complete format reference — columns, dtypes, foreign keys
 (including multi-column), constraints, indexes with per-column sort
 order and WITH options, extensions, event triggers — is in the
-[Producer Guide](https://asqueel-migration.readthedocs.io), also
-available as [docs/producer_guide.md](docs/producer_guide.md).
+[Producer Guide](https://asqueel-migration.readthedocs.io/en/stable/producer_guide.html).
 
 ## How it works
 
@@ -230,12 +231,15 @@ installed `dictdiffer` source because it has no published stubs.
 
 ## Documentation
 
-Full documentation on
-[Read the Docs](https://asqueel-migration.readthedocs.io).
-See the [dialect matrix](docs/capabilities.md), [known limits](docs/known_limits.md),
-and [test/release instructions](docs/maintenance.md). Features marked unreleased
-are not in the published 0.2.1 package.
-Current milestones and historical designs are indexed in [roadmap/](roadmap/00_INDEX.md).
+For the [PyPI release](https://pypi.org/project/asqueel-migration/), use the
+[stable documentation](https://asqueel-migration.readthedocs.io/en/stable/),
+[dialect matrix](https://asqueel-migration.readthedocs.io/en/stable/capabilities.html)
+and [known limits](https://asqueel-migration.readthedocs.io/en/stable/known_limits.html).
+
+The [development documentation](https://asqueel-migration.readthedocs.io/en/latest/)
+tracks `main` and may include unreleased features. See the
+[test and release instructions](https://asqueel-migration.readthedocs.io/en/latest/maintenance.html)
+and [roadmap](https://github.com/asqueel-org/asqueel-migration/blob/main/roadmap/00_INDEX.md).
 
 ## License
 
