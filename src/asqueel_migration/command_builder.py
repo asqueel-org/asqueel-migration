@@ -1035,6 +1035,11 @@ class CommandBuilderMixin:
         old_name = previous['attributes'].get('index_name') or entity_name
         new_name = item['attributes'].get('index_name') or entity_name
         schema, table = item['schema_name'], item['table_name']
+        if changed_attribute == 'opclasses':
+            # A nested diff can report several changed keys for one replacement.
+            warning = f"Rebuilding index {schema}.{old_name}: opclasses {oldvalue or {}} -> {newvalue or {}}"
+            if warning not in self.warnings:
+                self.warnings.append(warning)
         if self.ignore_constraint_name:
             new_name = old_name
             if changed_attribute == 'index_name':
@@ -1396,7 +1401,8 @@ class CommandBuilderMixin:
             with_options=attributes.get("with_options"),
             tablespace=attributes.get("tablespace"),
             unique=attributes.get('unique'),
-            where=attributes.get('where')
+            where=attributes.get('where'),
+            **({'opclasses': attributes['opclasses']} if attributes.get('opclasses') else {}),
         )
 
     def tableSqlName(self, item=None):

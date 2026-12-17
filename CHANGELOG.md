@@ -6,6 +6,13 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-18
+
+### Added
+
+- PostgreSQL per-key index operator classes in JSON and XML, including
+  pgvector HNSW and IVFFlat introspection and replacement planning (#50).
+
 ## [0.5.1] — 2026-12-17
 
 ### Fixed

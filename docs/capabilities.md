@@ -30,6 +30,8 @@ implemented migration path. Every removal (**D**) requires
 | Table trigger | Yes | Yes | Rebuild | Opt-in |
 | View, procedure, custom type, standalone sequence | — | — | — | — |
 
+Per-key index operator classes are under development in #50 and are absent from 0.5.1.
+
 Foreign key deferral and index method, predicate, tablespace and storage options
 are represented. Type conversion depends on the conversion matrix and existing
 data. A value is lost when the inverse conversion does not give back the

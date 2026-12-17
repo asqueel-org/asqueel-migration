@@ -124,3 +124,108 @@ def test_descending_flag_at_each_ordinal(index_db, descending):
     recovered = inspected['root']['schemas']['alfa']['tables']['invoice']['indexes'][index['entity_name']]
     assert recovered['attributes']['columns'] == index['attributes']['columns']
     assert migrator(index_db, structure).getChanges() == ''
+
+
+def opclass_model(opclasses):
+    return JsonStructureProducer({'db': 'example', 'schemas': [
+        {'name': 'alfa', 'tables': [{'name': 'invoice', 'columns': [
+            {'name': 'id', 'dtype': 'I'}, {'name': 'title', 'dtype': 'T'},
+            {'name': 'search', 'dtype': 'TSV'}],
+            'indexes': [
+                {'name': 'by_title', 'columns': {'title': None, 'id': 'DESC'},
+                 'method': 'btree', 'opclasses': opclasses},
+                {'columns': ['id']}, {'columns': ['search'], 'method': 'gin'},
+            ]}]}
+    ]}).get_json_struct()
+
+
+def test_opclass_contract(index_db):
+    from asqueel_migration import StructureValidator, XmlStructureProducer, struct_to_xml
+    from asqueel_migration.exceptions import SqlMigrationError
+
+    desired = opclass_model({'title': 'pg_catalog.text_pattern_ops'})
+    assert StructureValidator().validate(desired) == desired
+    assert XmlStructureProducer(struct_to_xml(desired)).get_json_struct() == desired
+    if isinstance(index_db, SqliteDatabase):
+        with pytest.raises(SqlMigrationError, match='opclasses'):
+            migrator(index_db, desired)
+        return
+    first = migrator(index_db, desired)
+    assert '("title" "pg_catalog"."text_pattern_ops", "id" DESC)' in first.getChanges()
+    first.applyChanges()
+    assert migrator(index_db, desired).getChanges() == ''
+    assert migrator(index_db, opclass_model({'title': 'text_pattern_ops', 'id': 'int4_ops'})).getChanges() == ''
+    assert 'DROP INDEX' in migrator(index_db, opclass_model({'title': 'other.text_pattern_ops'})).getChanges()
+    rebuild = migrator(index_db, opclass_model({}))
+    assert rebuild.getChanges().count('DROP INDEX') == 1
+    rebuild.applyChanges()
+    assert migrator(index_db, opclass_model({})).getChanges() == ''
+
+
+@pytest.mark.parametrize('bad', [
+    {'search': 'text_ops'}, {'title': 'x.y.z'}, {'title': 'x; DROP TABLE t'},
+    {'title': 'x.'}, {'title': '"name"'}, {'title': ''}, {'title': None},
+    {'title': 'x' * 64}, [], 'text_ops',
+])
+def test_invalid_opclasses(bad):
+    from asqueel_migration import StructureValidator
+    from asqueel_migration.exceptions import SqlValidationError
+
+    with pytest.raises(ValueError, match='opclasses'):
+        opclass_model(bad)
+    with pytest.raises(ValueError, match='opclasses'):
+        PgWriter().create_index_sql('alfa', 'invoice', ['title'], opclasses=bad)
+    raw = opclass_model({})
+    indexes = raw['root']['schemas']['alfa']['tables']['invoice']['indexes']
+    next(iter(indexes.values()))['attributes']['opclasses'] = bad
+    with pytest.raises(SqlValidationError, match='opclasses'):
+        StructureValidator().validate(raw)
+
+
+@pytest.mark.parametrize('backend', ['mysql', 'mssql', 'duckdb'])
+def test_opclasses_rejected_before_connection(backend, tmp_path):
+    from asqueel_migration import database_for, plan_migration
+    from asqueel_migration.exceptions import SqlMigrationError
+
+    db = database_for(backend, {'dbname': str(tmp_path / 'demo')}, application_schemas=['alfa'])
+    with pytest.raises(SqlMigrationError, match='opclasses'):
+        plan_migration(db, opclass_model({'title': 'text_pattern_ops'}))
+
+
+def test_opclass_schema_and_sort_on_same_key(monkeypatch):
+    from asqueel_migration.readers.pg_reader import PgReader
+
+    reader = PgReader()
+    rows = [('alfa', 'invoice', 'by_title', 'title', False, 1, 'btree', None, None,
+             None, 0, None, False, 'Hidden', 'Pattern', False, False)]
+    monkeypatch.setattr(reader, '_fetch', lambda *args: rows)
+    attrs = reader.fetch_indexes(['alfa'])['alfa', 'invoice']['by_title']
+    assert attrs['opclasses'] == {'title': 'Hidden.Pattern'}
+    ddl = PgWriter().create_index_sql('alfa', 'invoice', attrs['columns'],
+                                      index_name='by_title', opclasses=attrs['opclasses'])
+    assert '("title" "Hidden"."Pattern" DESC)' in ddl
+
+
+@pytest.mark.postgresql
+def test_unique_opclass_survives_standalone_read(pg_server):
+    source = SrcModel()
+    source.package('alfa')
+    db = PgTestDatabase('test_indexes_' + uuid4().hex[:12], pg_server, source)
+    try:
+        for opclasses in ({}, {'title': 'text_pattern_ops'}, {}):
+            desired = JsonStructureProducer({'db': db.get_dbname(), 'schemas': [
+                {'name': 'alfa', 'tables': [{'name': 'invoice', 'columns': [
+                    {'name': 'title', 'dtype': 'T'}], 'indexes': [
+                    {'name': 'by_title', 'columns': ['title'], 'unique': True,
+                     'opclasses': opclasses}]}]}
+            ]}).get_json_struct()
+            migrator(db, desired).applyChanges()
+            assert migrator(db, desired).getChanges() == ''
+            if opclasses:
+                live = db.adapter.reader.get_json_struct(db.get_dbname(), schemas=['alfa'])
+                table = live['root']['schemas']['alfa']['tables']['invoice']
+                assert len(table['indexes']) == 1
+                index, = table['indexes'].values()
+                assert index['attributes']['opclasses'] == opclasses
+    finally:
+        db.dropDb(db.get_dbname())

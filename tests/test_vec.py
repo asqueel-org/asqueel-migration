@@ -5,6 +5,7 @@ import pytest
 
 from asqueel_migration import (
     JsonStructureProducer,
+    StaleMigrationPlan,
     StructureValidator,
     UnsupportedMigration,
     XmlStructureProducer,
@@ -17,12 +18,12 @@ from asqueel_migration.exceptions import SqlMigrationError, SqlValidationError
 from asqueel_migration.writers.pg_writer import PgWriter
 
 
-def model(size=None):
+def model(size=None, indexes=None):
     columns = [{'name': 'embedding', 'dtype': 'VEC', 'size': size},
                {'name': 'other', 'dtype': 'VEC'}]
     return JsonStructureProducer({
         'db': 'example', 'extensions': ['vector'],
-        'schemas': [{'name': 'app', 'tables': [{'name': 'items', 'columns': columns}]}]
+        'schemas': [{'name': 'app', 'tables': [{'name': 'items', 'columns': columns, 'indexes': indexes or []}]}]
     }).get_json_struct()
 
 
@@ -150,3 +151,41 @@ def test_existing_dimension_is_exact_not_a_maximum(database):
         plan = plan_migration(database, model(size))
         assert plan['skipped'] and 'ALTER COLUMN' not in plan['sql']
     assert plan_migration(database, model('3'))['empty']
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize('method,options', [('hnsw', {'m': 16, 'ef_construction': 64}),
+                                            ('ivfflat', {'lists': 4})])
+def test_vector_index_opclasses(database, method, options):
+    previous_plan = None
+    for opclass in ('vector_cosine_ops', 'vector_l2_ops'):
+        desired = model('3', [{
+            'columns': ['embedding'], 'method': method, 'with_options': options,
+            'opclasses': {'embedding': opclass}, 'name': 'by_embedding',
+        }])
+        plan = plan_migration(database, desired)
+        assert f'USING {method} ("embedding" "{opclass}")' in plan['sql']
+        if previous_plan:
+            with pytest.raises(StaleMigrationPlan):
+                apply_migration(database, desired, expected_plan=previous_plan)
+            assert plan['sql'].count('DROP INDEX') == 1
+            assert any('vector_cosine_ops' in w and opclass in w for w in plan['warnings'])
+        result = apply_migration(database, desired, expected_plan=plan['plan_id'])
+        assert result['verified'], result['remaining']
+        unchanged = plan_migration(database, desired)
+        assert unchanged['empty']
+        previous_plan = unchanged['plan_id']
+        live = database.adapter.reader.get_json_struct(database.get_dbname(), schemas=['app'])
+        indexes = live['root']['schemas']['app']['tables']['items']['indexes']
+        (item,) = indexes.values()
+        actual = item['attributes']
+        if method == 'ivfflat' and opclass == 'vector_l2_ops':
+            # pgvector declares L2 as the implicit IVFFlat class.
+            assert 'opclasses' not in actual
+            assert plan_migration(database, model('3', [{
+                'columns': ['embedding'], 'method': method, 'with_options': options,
+                'name': 'by_embedding',
+            }]))['empty']
+        else:
+            assert actual['opclasses'] == {'embedding': opclass}
+        assert actual['with_options'] == {k: str(v) for k, v in options.items()}

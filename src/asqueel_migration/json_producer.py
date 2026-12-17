@@ -186,6 +186,8 @@ class JsonStructureProducer:
         if isinstance(columns, list):  # normalize a plain list to a map of nulls
             columns = dict.fromkeys(columns)
         attrs = {"columns": columns}
+        if "opclasses" in index:
+            attrs["opclasses"] = index["opclasses"]
         if index.get("unique"):
             attrs["unique"] = True
         for key in ("method", "where", "tablespace", "with_options"):

@@ -417,6 +417,52 @@ not modified during preparation.
 `name → null | "DESC"`. `with_options` is passed through to the
 dialect writer.
 
+#### PostgreSQL operator classes (unreleased, #50)
+
+Use an optional `opclasses` map alongside `columns` on an index. In the
+normalized model the same map lives in `attributes.opclasses`. For example,
+declare the `vector` extension and a `VEC` column with size `"1024"`, then add
+one of these indexes to the table:
+
+```json
+{"name":"skill_description_hnsw", "method":"hnsw",
+ "columns":["description_emb"],
+ "opclasses":{"description_emb":"vector_cosine_ops"},
+ "with_options":{"m":"16","ef_construction":"64"}}
+```
+
+```json
+{"name":"skill_description_ivf", "method":"ivfflat",
+ "columns":["description_emb"],
+ "opclasses":{"description_emb":"vector_cosine_ops"},
+ "with_options":{"lists":"100"}}
+```
+
+The producer chooses the method and metric. No index is inferred from `VEC`.
+A map key must name an indexed column. Values are case-sensitive physical
+names (`class` or `schema.class`). Each part starts with an ASCII letter or
+underscore, followed by ASCII letters, digits, underscores or dollar signs,
+up to 63 characters per part. Supply no quotes, parameters or SQL. PostgreSQL
+checks availability and compatibility with the key type and access method.
+Other backends reject a nonempty map before planning DDL.
+
+Ordering and storage options remain independent. For instance:
+
+```json
+{"columns":{"title":null,"id":"DESC"},
+ "opclasses":{"title":"pg_catalog.text_pattern_ops"}}
+```
+
+XML uses ordered children such as `<column name="title" opclass="text_pattern_ops"/>`.
+Use string values for storage options for lossless XML round trips.
+The reader omits implicit defaults (including IVFFlat's `vector_l2_ops`)
+and qualifies non-default classes outside the search path or shadowed by
+another class. The planner also accepts the matching qualified name and an
+explicit matching default. Changing the effective class reports a warning and
+rebuilds the index under the usual replacement rules. Review the DROP/CREATE
+plan before applying it. The structural key still depends on the ordered
+columns, so two indexes with the same keys cannot coexist in one model.
+
 ### Optional names
 
 An explicit `name` on a relation / UNIQUE / index becomes the entity's

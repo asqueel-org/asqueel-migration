@@ -290,7 +290,8 @@ class BaseReader(ABC):
                     attributes=index_attributes,
                     index_name=index_name
                 )
-                if column is not None:
+                # Column uniqueness cannot represent a non-default operator class.
+                if column is not None and not index_attributes.get('opclasses'):
                     self.mark_column_unique(table_json, column, 'index', index_name)
                     key = (schema_name, table_name, column)
                     self.column_unique_indexes.setdefault(key, []).append(index_item)

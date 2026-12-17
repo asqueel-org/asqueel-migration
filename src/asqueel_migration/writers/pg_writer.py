@@ -31,7 +31,7 @@ perche' sono gli stessi che l'introspezione restituisce)::
     serial4 -> serial4
 """
 
-from asqueel_migration.structures import vector_dimension
+from asqueel_migration.structures import validate_opclasses, vector_dimension
 from asqueel_migration.writers.base_writer import BaseWriter
 
 # Mappatura dtype normalizzato -> tipo SQL PostgreSQL (legacy revTypesDict)
@@ -168,7 +168,7 @@ class PgWriter(BaseWriter):
         'extensions', 'event_triggers', 'functions', 'triggers', 'comments', 'serial4', 'vector',
         'foreign_keys', 'table_constraints', 'fk_deferrable',
         'index_where', 'index_method', 'index_tablespace',
-        'index_with_options', 'alter_column_type', 'drop_constraint',
+        'index_opclasses', 'index_with_options', 'alter_column_type', 'drop_constraint',
         'add_constraint', 'conversion_loss_rule',
     })
 
@@ -436,7 +436,7 @@ class PgWriter(BaseWriter):
 
     def create_index_sql(self, schema_name, table_name, columns,
                          index_name=None, unique=False, method=None,
-                         with_options=None, tablespace=None, where=None):
+                         with_options=None, tablespace=None, where=None, opclasses=None):
         """Genera CREATE INDEX.
 
         Args:
@@ -447,6 +447,7 @@ class PgWriter(BaseWriter):
             unique: Se True, indice UNIQUE.
             method: Metodo (default: btree).
             with_options: Dict opzioni WITH.
+            opclasses: Nomi delle classi di operatori per colonna.
             tablespace: Tablespace.
             where: Condizione WHERE.
 
@@ -457,16 +458,19 @@ class PgWriter(BaseWriter):
         method = method or "btree"
 
         q = self.quote_identifier
-        if isinstance(columns, dict):
-            column_defs = []
-            for column, order in columns.items():
-                if order:
-                    column_defs.append(f'{q(column)} {order}')
-                else:
-                    column_defs.append(q(column))
-            column_list = ", ".join(column_defs)
-        else:
-            column_list = ", ".join(q(col) for col in columns)
+        if not isinstance(columns, dict):
+            columns = dict.fromkeys(columns)
+        opclasses = {} if opclasses is None else opclasses
+        validate_opclasses(columns, opclasses)
+        column_defs = []
+        for column, order in columns.items():
+            parts = [q(column)]
+            if column in opclasses:
+                parts.append(".".join(q(part) for part in opclasses[column].split(".")))
+            if order:
+                parts.append(order)
+            column_defs.append(" ".join(parts))
+        column_list = ", ".join(column_defs)
 
         with_parts = [f"{key} = {value}" for key, value in with_options.items()]
         with_clause = f"WITH ({', '.join(with_parts)})" if with_parts else ""

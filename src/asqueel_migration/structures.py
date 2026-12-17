@@ -343,6 +343,19 @@ def new_relation_item(schema_name, table_name, columns, attributes=None,
     }
 
 
+def validate_opclasses(columns, opclasses):
+    """Accept literal PostgreSQL names, never SQL or prequoted paths."""
+    if not isinstance(opclasses, dict):
+        raise ValueError("opclasses must be a mapping")
+    for key, name in opclasses.items():
+        if key not in columns:
+            raise ValueError(f"opclasses: {key!r} is not an index key")
+        if not isinstance(name, str) or not re.fullmatch(
+            r"[A-Za-z_][A-Za-z_0-9$]{0,62}(?:\.[A-Za-z_][A-Za-z_0-9$]{0,62})?", name
+        ):
+            raise ValueError(f"opclasses: invalid identifier {name!r} for {key!r}")
+
+
 def new_index_item(schema_name, table_name, columns, attributes=None,
                    index_name=None):
     """Create a JSON item for a database index.
@@ -354,7 +367,7 @@ def new_index_item(schema_name, table_name, columns, attributes=None,
         schema_name: Name of the schema.
         table_name: Name of the table.
         columns: List of indexed columns.
-        attributes: Dictionary with method, with_options, tablespace,
+        attributes: Dictionary with method, opclasses, with_options, tablespace,
             unique, where, columns (dict column->sorting).
         index_name: Explicit index name (optional).
 
@@ -366,6 +379,8 @@ def new_index_item(schema_name, table_name, columns, attributes=None,
         schema=schema_name, table=table_name,
         columns=columns, obj_type='idx'
     )
+    if 'opclasses' in attributes:
+        validate_opclasses(columns, attributes['opclasses'])
     attributes['index_name'] = index_name or hashed_entity_name
     return {
         "entity": "index",
