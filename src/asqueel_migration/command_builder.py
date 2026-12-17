@@ -170,6 +170,9 @@ class CommandBuilderMixin:
         self.commands['db']['command'] = self.db.adapter.createDbSql(
             self.db.get_dbname(), 'UNICODE'
         )
+        # A fresh database needs its extensions before any dependent column.
+        for extension in item.get('extensions', {}).values():
+            self.added_extension(item=extension)
         for schema in item['schemas'].values():
             self.added_schema(item=schema)
 
@@ -594,7 +597,9 @@ class CommandBuilderMixin:
                 item['table_name']]['columns'][column_name]['attributes']['dtype']
             after = item['attributes']['dtype']
             if before == after or (before, after) in getattr(self.db.adapter, 'TYPE_COMPATIBILITY', ()):
-                if 'conversion_loss_rule' in self.db.adapter.capabilities:
+                if before == after == 'VEC':
+                    self._change_vector_dimension(item, columns_dict, column_name)
+                elif 'conversion_loss_rule' in self.db.adapter.capabilities:
                     # A shorter length or a smaller scale can lose values too.
                     self._apply_type_conversion(item, table_dict, columns_dict, column_name, before, after)
                 elif self._size_widens(oldvalue, newvalue) or self.is_empty_column(item):
@@ -720,6 +725,26 @@ class CommandBuilderMixin:
         if before is None or len(before) != len(after):
             return False
         return all(new >= old for old, new in zip(before, after, strict=True))
+
+    def _change_vector_dimension(self, item, columns_dict, column_name):
+        """A dimension is an exact requirement. Never truncate, pad or erase embeddings."""
+        size = item['attributes'].get('size')
+        if size:
+            quote = self.db.adapter.adaptSqlName
+            schema, table = item['schema_name'], item['table_name']
+            col = quote(column_name)
+            # Unlike a scalar cast, a vector cast with the wrong dimension raises.
+            mismatch = self.db.execute(
+                f'SELECT EXISTS (SELECT 1 FROM {quote(schema)}.{quote(table)} '
+                f'WHERE {col} IS NOT NULL AND vector_dims({col}) <> {int(size)})'
+            ).fetchone()[0]
+            self.db.commit()
+            if mismatch:
+                self.record_skipped('alter_column_type',
+                                    f'{schema}.{table}.{column_name}: incompatible vector dimension {size}; '
+                                    'regenerate embeddings before resizing')
+                return
+        self._handle_size_change(item, columns_dict, column_name)
 
     def _handle_size_change(self, item, columns_dict, column_name):
         """Handle column size change.

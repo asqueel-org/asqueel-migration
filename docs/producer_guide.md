@@ -490,7 +490,7 @@ dialect writer maps them to its native equivalents):
 | `DH` | timestamp without time zone | `R` | real |
 | `DHZ` | timestamp with time zone | `T` | text |
 | `DT` | interval | `TSV` | tsvector |
-| `H` | time without time zone | `VEC` | vector |
+| `H` | time without time zone | `VEC` | vector or vector(n) |
 | `HZ` | time with time zone | `X`, `Z`, `P` | text |
 | `I` | integer | `jsonb` | jsonb |
 | `serial` | serial8 | | |
@@ -502,6 +502,17 @@ database retains the maximum length, not an application-level minimum.
 This also applies when `dtype` is inferred as `A` from `size`. Fixed-char
 and numeric sizes are preserved. Producers must use the canonical form
 when supplying the normalized contract directly.
+
+For PostgreSQL pgvector, include `"extensions": ["vector"]` at database
+level unless the extension is already installed. A column with
+`{"name": "embedding", "dtype": "VEC", "size": "1024"}` becomes
+`vector(1024)`. Omit `size` to allow different dimensions in one column.
+A dimension is an exact integer from 1 to 16000. Character range notation
+such as `:1024` is invalid. The reader preserves dimensions as decimal strings.
+
+Changing a dimension requires all existing non-NULL vectors to fit it exactly.
+A mismatch blocks automatic resizing even with force or backup. Regenerate
+the embeddings explicitly. Removing the dimension preserves stored vectors.
 
 ## 5. What NOT to emit (attribute cleaning)
 

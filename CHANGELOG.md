@@ -6,6 +6,14 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-17
+
+### Fixed
+
+- Preserve PostgreSQL pgvector dimensions when generating and reading
+  `VEC` columns. Reject invalid dimensions and incompatible changes to
+  existing vectors. Include declared extensions in the initial database plan.
+
 ## [0.5.0] — 2026-12-17
 
 ### Added

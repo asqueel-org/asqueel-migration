@@ -41,7 +41,7 @@ from importlib.resources import files
 from types import ModuleType
 
 from .exceptions import SqlValidationError
-from .structures import COL_JSON_KEYS, DTYPE_CODES, FORMAT_VERSION, hashed_name
+from .structures import COL_JSON_KEYS, DTYPE_CODES, FORMAT_VERSION, hashed_name, vector_dimension
 
 jsonschema: ModuleType | None
 try:
@@ -119,7 +119,25 @@ class StructureValidator:
                         self.normalize_collection(table_item, 'triggers', table_path)
                     table_item.setdefault('attributes', {})
                     for table_container in TABLE_CONTAINERS:
-                        self.normalize_collection(table_item, table_container, table_path)
+                        entries = self.normalize_collection(table_item, table_container, table_path)
+                        if table_container == 'columns':
+                            for path, column in entries:
+                                self.normalize_vector_size(path, column)
+
+    def normalize_vector_size(self, path, column):
+        """Keep normalized JSON consistent with producer-built VEC columns."""
+        attrs = column.get('attributes')
+        if not isinstance(attrs, dict) or attrs.get('dtype') != 'VEC' or 'size' not in attrs:
+            return
+        try:
+            dimension = vector_dimension(attrs['size'])
+        except ValueError as error:
+            self.errors.append(f'{path}: {error}')
+            return
+        if dimension is None:
+            attrs.pop('size')
+        else:
+            attrs['size'] = dimension
 
     def normalize_collection(self, parent, key, path):
         """Return entity objects and collect errors at their full paths."""
