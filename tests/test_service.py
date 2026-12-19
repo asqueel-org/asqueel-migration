@@ -15,8 +15,10 @@ from asqueel_migration import (
     SqliteDatabase,
     SqlMigrator,
     StaleMigrationPlan,
+    StructureValidator,
     UnsupportedMigration,
     apply_migration,
+    migrate,
     plan_migration,
 )
 from asqueel_migration.exceptions import MigrationExecutionError, SqlValidationError
@@ -90,7 +92,7 @@ def test_plan_apply_verify_and_stale_plan(tmp_path, serialized):
         db.closeConnection()
 
 
-@pytest.mark.parametrize('operation', [plan_migration, apply_migration])
+@pytest.mark.parametrize('operation', [plan_migration, migrate, apply_migration])
 @pytest.mark.parametrize('allow_removals', [False, True])
 def test_missing_structure_rejected_before_database_access(operation, allow_removals):
     db = Mock()
@@ -100,7 +102,7 @@ def test_missing_structure_rejected_before_database_access(operation, allow_remo
     assert db.mock_calls == []
 
 
-@pytest.mark.parametrize('operation', [plan_migration, apply_migration])
+@pytest.mark.parametrize('operation', [plan_migration, migrate, apply_migration])
 @pytest.mark.parametrize(('desired', 'error_type'), [
     ('{', json.JSONDecodeError),
     ('null', TypeError),
@@ -324,3 +326,95 @@ def test_services_leave_connection_owned_by_caller(existing_database, monkeypatc
         close.assert_not_called()
         assert db._connection is connection
         assert connection.execute('SELECT 1').fetchone() == (1,)
+
+
+@pytest.mark.parametrize('review', ['immediate', 'plan', 'id', 'legacy'])
+@pytest.mark.parametrize('serialized', [False, True])
+def test_migration_work_per_call(existing_database, monkeypatch, review, serialized):
+    db = existing_database
+    desired = json.dumps(structure()) if serialized else structure()
+    original = copy.deepcopy(desired)
+    validations = Mock(side_effect=StructureValidator.validate)
+    reads = Mock(side_effect=SqlMigrator.extractSql)
+    monkeypatch.setattr(StructureValidator, 'validate', lambda self, doc: validations(self, doc))
+    monkeypatch.setattr(SqlMigrator, 'extractSql', lambda self, **kw: reads(self, **kw))
+
+    for creating in (True, False):
+        plan = db.migrationPlan(desired)
+        assert plan == plan_migration(db, desired)
+        validations.reset_mock()
+        reads.reset_mock()
+        if review == 'immediate':
+            result = db.migrate(desired)
+        elif review == 'plan':
+            # Only the reviewed identifier is used, never externally supplied SQL.
+            result = db.migrate(desired, expected_plan=dict(plan, sql='INVALID SQL'))
+        elif review == 'id':
+            result = migrate(db, desired, expected_plan=plan['plan_id'])
+        else:
+            result = apply_migration(db, desired, expected_plan=plan['plan_id'])
+        assert validations.call_count == 1
+        assert reads.call_count == (2 if creating else 1)
+        assert result['verified'] and result['remaining']['empty']
+        assert result['plan_id'] == plan['plan_id'] and result['sql'] == plan['sql']
+        assert bool(result['execution']['phases_applied']) == creating
+        assert result['remaining'] == plan_migration(db, desired)
+        assert result['remaining']['skipped'] is not result['skipped']
+        assert desired == original
+
+
+def test_empty_plan_still_checks_drift_and_skips(existing_database):
+    db = existing_database
+    desired = structure()
+    db.migrate(desired)
+    plan = db.migrationPlan(desired)
+    assert plan['empty']
+    db.execute('CREATE TABLE alfa.external_change (id integer)')
+    with pytest.raises(StaleMigrationPlan):
+        db.migrate(desired, expected_plan=plan)
+    desired['root']['schemas']['alfa']['tables']['items']['attributes']['comment'] = 'Items'
+    skipped = db.migrationPlan(desired)
+    assert skipped['empty'] and skipped['skipped']
+    with pytest.raises(UnsupportedMigration):
+        db.migrate(desired)
+    with pytest.raises(UnsupportedMigration):
+        db.migrate(desired, expected_plan=skipped)
+
+
+@pytest.mark.parametrize('bad', [None, '', {}, {'plan_id': None}, {'plan_id': 'expired'}])
+def test_missing_or_invalid_review_never_applies(existing_database, bad):
+    db = existing_database
+    desired = structure()
+    with pytest.raises(StaleMigrationPlan):
+        apply_migration(db, desired, expected_plan=bad)
+    if bad is not None:
+        with pytest.raises(StaleMigrationPlan):
+            migrate(db, desired, expected_plan=bad)
+    assert 'CREATE TABLE' in db.migrationPlan(desired)['sql']
+
+
+@pytest.mark.parametrize('options', [{'force': True}, {'backup': True}, {'allow_removals': True}])
+def test_empty_result_keeps_verification_options(existing_database, options):
+    db = existing_database
+    desired = structure()
+    db.migrate(desired)
+    result = db.migrate(desired, **options)
+    assert result['remaining'] == db.migrationPlan(desired, allow_removals=options.get('allow_removals', False))
+
+
+def test_changed_column_keeps_conversion_rechecks(existing_database, monkeypatch):
+    db = existing_database
+    desired = structure()
+    columns = desired['root']['schemas']['alfa']['tables']['items']['columns']
+    columns['value'] = dict(copy.deepcopy(columns['id']), entity_name='value', column_name='value',
+                            attributes={'dtype': 'T'})
+    db.migrate(desired)
+    db.execute("INSERT INTO alfa.items (id, value) VALUES (1, '42')")
+    db.commit()
+    columns['value']['attributes']['dtype'] = 'I'
+    reads = Mock(side_effect=SqlMigrator.extractSql)
+    monkeypatch.setattr(SqlMigrator, 'extractSql', lambda self, **kw: reads(self, **kw))
+    result = db.migrate(desired)
+    assert reads.call_count == 3
+    assert result['verified']
+    assert db.execute('SELECT value FROM alfa.items').fetchone()[0] == 42

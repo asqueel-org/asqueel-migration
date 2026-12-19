@@ -282,7 +282,14 @@ class ExecutorMixin:
         )
         if ddl_commands:
             try:
-                adapter.execute(ddl_commands, autoCommit=not atomic)
+                connection = getattr(self, '_conversion_connection', None)
+                guards = getattr(self, '_conversion_guards', None)
+                if connection is not None:
+                    adapter.execute_conversion_ddl(connection, ddl_commands)
+                elif guards:
+                    adapter.execute_guarded_ddl(guards, ddl_commands)
+                else:
+                    adapter.execute(ddl_commands, autoCommit=not atomic)
                 result['phases_applied'].append('ddl')
                 self._applied_backups = dict(getattr(self, '_planned_backups', {}))
             except Exception as error:

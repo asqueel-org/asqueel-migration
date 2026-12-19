@@ -6,6 +6,27 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Run `migrate` immediately or pass a reviewed plan or identifier. Database
+  facades expose `migrationPlan` and `migrate`.
+- Preview structural conversions without scanning data. Request counts with
+  `migration_plan(..., analyze=True)` and pass the full plan to review them.
+
+### Deprecated
+
+- `plan_migration` and `apply_migration` remain available with their original
+  eager planning and mandatory review contract. Use `migration_plan` and
+  `migrate` for new callers.
+
+### Changed
+
+- Group conversion checks by table. PostgreSQL holds table locks from
+  validation through DDL. SQLite reserves the writer during rebuilds (#53).
+- Reuse the validated structure for verification when existing columns are
+  unchanged. Avoid an extra catalog read for supported empty plans with
+  default options (#54).
+
 ## [0.6.0] — 2026-12-18
 
 ### Added

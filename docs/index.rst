@@ -12,8 +12,8 @@ design — any producer that emits the JSON contract can drive it.
 
 Supported dialects: PostgreSQL, SQLite, DuckDB, MySQL, MSSQL.
 
-The producer guide covers normalized input, reviewed ``plan_migration`` /
-``apply_migration`` execution, connection ownership and the PostgreSQL CLI.
+The producer guide covers normalized input, reviewed ``migration_plan`` /
+``migrate`` execution, connection ownership and the PostgreSQL CLI.
 HTTP, OpenAPI, MCP and backup/restore belong to the separate
 `Asqueel DB Manager <https://github.com/asqueel-org/asqueel-dbmanager>`_ application.
 

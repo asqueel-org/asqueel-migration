@@ -11,6 +11,8 @@ consumers instantiate. psycopg 3 is required at connection time only
 (optional ``postgresql`` extra).
 """
 
+from contextlib import contextmanager
+
 from asqueel_migration.database import BaseAdapter, Database
 from asqueel_migration.exceptions import (
     NonExistingDbException,
@@ -67,6 +69,32 @@ class PgAdapter(BaseAdapter):
             raise
         finally:
             connection.close()
+
+    @contextmanager
+    def conversion_transaction(self, tables):
+        """Keep the conversion checks and DDL in one transaction on a private connection."""
+        quote = self.adaptSqlName
+        with self.connect() as conn:
+            for schema, table in sorted(tables):
+                conn.execute(f'LOCK TABLE {quote(schema)}.{quote(table)} IN ACCESS EXCLUSIVE MODE')
+            yield conn
+
+    def execute_guarded_ddl(self, guards, sql):
+        """Protect separately prepared SqlMigrator/CLI commands from intervening writes."""
+        with self.conversion_transaction(guards) as conn:
+            for key, checks in sorted(guards.items()):
+                fields = ', '.join(f'count(*) FILTER (WHERE {predicate})' for predicate, _ in checks)
+                table = '.'.join(map(self.adaptSqlName, key))
+                counts = conn.execute(f'SELECT {fields} FROM {table}').fetchone()
+                if tuple(counts) != tuple(expected for _, expected in checks):
+                    raise SqlMigrationError(f'lost value count changed for {table}')
+            self.execute_conversion_ddl(conn, sql)
+
+    def execute_conversion_ddl(self, connection, sql):
+        connection.execute(sql)
+
+    def conversion_reader(self, connection):
+        return PgReader(self.database.connection_params(), connection=connection)
 
     # -- Introspection (delegated to PgReader) --------------------------------
 

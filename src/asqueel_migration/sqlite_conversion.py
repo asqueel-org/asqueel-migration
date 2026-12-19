@@ -99,7 +99,7 @@ def sql_literal(text):
     return "'" + text.replace("'", "''") + "'"
 
 
-def conversion_plan(db, schema, table, columns, desired_names, *, force=False, backup=False):
+def conversion_plan(db, schema, table, columns, desired_names, *, force=False, backup=False, checks=None):
     """Return the rebuild statements, the lost-value count per column and a blocking reason.
 
     ``columns`` holds one dictionary per converted column with ``name``, the
@@ -149,7 +149,13 @@ def conversion_plan(db, schema, table, columns, desired_names, *, force=False, b
     for column in columns:
         name = column['name']
         condition = exact_condition(q[name], affinity[name])
-        if force or backup:
+        if checks is not None:
+            count, _ = checks.add(schema, table, name, f'NOT {condition}', by_name[name][1], column['type'])
+            if count and not (force or backup):
+                return [], {}, 'conversion would lose values'
+            if count:
+                losses[name] = count
+        elif force or backup:
             count = db.execute(f'SELECT count(*) FROM {dest} WHERE NOT {condition}').fetchone()[0]
             if count:
                 losses[name] = count

@@ -521,11 +521,27 @@ class CommandBuilderMixin:
         Returns:
             bool: True if the column contains no non-NULL values.
         """
-        return self.db.adapter.struct_is_empty_column(
+        if self._conversion_checks is not None:
+            schema, table, name = item['schema_name'], item['table_name'], item['column_name']
+            actual = self.sqlStructure['root']['schemas'][schema]['tables'][table]['columns'][name]
+            nonnull, _ = self._conversion_checks.add(
+                schema, table, name, f'{self.db.adapter.adaptSqlName(name)} IS NOT NULL',
+                actual['attributes']['dtype'], item['attributes']['dtype'])
+            return not nonnull
+        empty = self.db.adapter.struct_is_empty_column(
             schema_name=item['schema_name'],
             table_name=item['table_name'],
             column_name=item['column_name']
         )
+        if empty:
+            col = self.db.adapter.adaptSqlName(item['column_name'])
+            self._guard_conversion(item, f'{col} IS NOT NULL', 0)
+        return empty
+
+    def _guard_conversion(self, item, predicate, expected):
+        if getattr(self.db.adapter, 'execute_guarded_ddl', None):
+            key = (item['schema_name'], item['table_name'])
+            self._conversion_guards.setdefault(key, []).append((predicate, expected))
 
     def changed_column(self, item=None, changed_attribute=None,
                        oldvalue=None, newvalue=None, **kwargs):
@@ -678,7 +694,7 @@ class CommandBuilderMixin:
         not read generated expressions reports none, so its columns always
         differ and nothing is recorded.
         """
-        reader = self.db.adapter.reader
+        reader = self._conversion_reader or self.db.adapter.reader
         if not reader.reads_generated_expressions:
             return
         schema_name, table_name = item['schema_name'], item['table_name']
@@ -734,11 +750,16 @@ class CommandBuilderMixin:
             schema, table = item['schema_name'], item['table_name']
             col = quote(column_name)
             # Unlike a scalar cast, a vector cast with the wrong dimension raises.
-            mismatch = self.db.execute(
-                f'SELECT EXISTS (SELECT 1 FROM {quote(schema)}.{quote(table)} '
-                f'WHERE {col} IS NOT NULL AND vector_dims({col}) <> {int(size)})'
-            ).fetchone()[0]
-            self.db.commit()
+            predicate = f'{col} IS NOT NULL AND vector_dims({col}) <> {int(size)}'
+            if self._conversion_checks is not None:
+                mismatch, _ = self._conversion_checks.add(schema, table, column_name, predicate, 'VEC', 'VEC')
+            else:
+                mismatch = self.db.execute(
+                    f'SELECT EXISTS (SELECT 1 FROM {quote(schema)}.{quote(table)} WHERE {predicate})'
+                ).fetchone()[0]
+                self.db.commit()
+                if not mismatch:
+                    self._guard_conversion(item, predicate, 0)
             if mismatch:
                 self.record_skipped('alter_column_type',
                                     f'{schema}.{table}.{column_name}: incompatible vector dimension {size}; '
@@ -929,13 +950,16 @@ class CommandBuilderMixin:
             converted = f'{column}::{new_sql_type}'
             exact = f'({converted})::{old_sql_type} IS NOT DISTINCT FROM {column}'
 
-        row = self.db.execute(
-            f'SELECT count(CASE WHEN NOT ({exact}) THEN 1 END), '
-            f'count(CASE WHEN {column} IS NULL THEN 1 END) FROM {full_table}'
-        ).fetchone()
-        # End the read transaction before the DDL runs on another connection.
-        self.db.commit()
-        lost, nulls = row
+        if self._conversion_checks is not None:
+            lost, nulls = self._conversion_checks.add(
+                schema_name, table_name, column_name, f'NOT ({exact})', oldvalue, newvalue)
+        else:
+            lost, nulls = self.db.execute(
+                f'SELECT count(CASE WHEN NOT ({exact}) THEN 1 END), '
+                f'count(CASE WHEN {column} IS NULL THEN 1 END) FROM {full_table}'
+            ).fetchone()
+            self.db.commit()
+            self._guard_conversion(item, f'NOT ({exact})', lost)
 
         change_type = writer.ALTER_USING or writer.change_column_type_sql(
             column_name, new_dtype, new_size, notnull=item['attributes'].get('notnull', False),

@@ -43,6 +43,8 @@ from asqueel_migration.service import (
     StaleMigrationPlan,
     UnsupportedMigration,
     apply_migration,
+    migrate,
+    migration_plan,
     plan_migration,
 )
 from asqueel_migration.structures import (
@@ -83,6 +85,8 @@ __all__ = [
     "UnsupportedMigration",
     "apply_migration",
     "database_for",
+    "migrate",
+    "migration_plan",
     "plan_migration",
     "StructureValidator",
     "XmlStructureProducer",

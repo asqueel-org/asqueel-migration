@@ -43,7 +43,7 @@ is implied by the compatibility check.
 
 ```python
 from asqueel_migration import (
-    JsonStructureProducer, PgDatabase, plan_migration, apply_migration,
+    JsonStructureProducer, PgDatabase, migration_plan, migrate,
 )
 
 model = {
@@ -87,13 +87,13 @@ structure = JsonStructureProducer(model).get_json_struct()
 db = PgDatabase({"dbname": "mydb", "host": "localhost"},
                 application_schemas=["library"])
 try:
-    plan = plan_migration(db, structure)
+    plan = migration_plan(db, structure)
     print(plan["sql"])
     print(plan["warnings"])
     print(plan["plan_id"])           # retain the identifier of the reviewed plan
 
     # Only after reviewing the SQL and warnings:
-    # result = apply_migration(db, structure, expected_plan=plan["plan_id"])
+    # result = migrate(db, structure, expected_plan=plan)
     # print(result["verified"], result["remaining"])
 finally:
     db.closeConnection()
@@ -101,9 +101,9 @@ finally:
 
 `JsonStructureProducer` also accepts a JSON string or a file
 (`JsonStructureProducer.from_file(path)`). Compile the human JSON before
-passing it to the migration API: `plan_migration` and `apply_migration` accept
+passing it to the migration API. `migration_plan` and `migrate` accept
 **normalized** dictionaries or serialized normalized JSON, not the human
-JSON format. Both functions validate and copy their input. Missing input
+JSON format. These functions validate and copy their input. Missing input
 (`None`) is rejected before database access.
 
 The example uses a dedicated `library` schema and can create a missing database.
@@ -123,6 +123,71 @@ It checks structural and semantic rules, plus the packaged JSON Schema when
 the optional `validation` extra is installed. Malformed containers raise
 `SqlValidationError` with field paths even without that extra.
 
+### Run immediately or require a reviewed plan (unreleased)
+
+For an immediate migration, call `result = db.migrate(structure)` or use the
+equivalent function `migrate(db, structure)` from `asqueel_migration`.
+The database facade needs the normalized structure on each call.
+
+When approval is required, keep the plan and pass it back with the same
+structure and options:
+
+```python
+plan = db.migrationPlan(structure)
+# Review the SQL and warnings before running the next line.
+result = db.migrate(structure, expected_plan=plan)
+```
+
+`db.migrationPlan(structure)` calls `migration_plan(db, structure)`. This
+structural preview uses the catalog and does not scan application rows for
+conversions. Its SQL assumes no losses. A backup column or a refusal may
+appear only when data is checked. Never run the preview SQL as a script.
+
+To review the impact of conversions, request an analysis:
+
+```python
+plan = db.migrationPlan(structure, analyze=True, backup=True)
+print(plan.get("conversions", {}))
+# After review, keep the same options and pass the full plan.
+result = db.migrate(structure, expected_plan=plan, backup=True)
+```
+
+The structural `plan_id` is the same with and without analysis. Passing the
+full analyzed plan also checks `analysis_id` against current counts and the
+resolved plan. Counts cannot identify changes to individual rows that leave
+the totals unchanged. Passing only `plan_id` requests structural review only.
+The engine always generates its own SQL. A mismatch raises
+`StaleMigrationPlan` before execution. Omitting `expected_plan` or passing
+`None` selects immediate execution.
+
+Each call validates its input once. An empty, supported plan with default
+options needs one catalog read. After DDL, the service reads the catalog
+again and compares it with the validated snapshot.
+
+#### Conversion checks at execution
+
+A conversion analysis is optional. Execution always checks the current data.
+The engine combines loss and null counts for all checked columns in a table
+into one aggregate query. An empty table yields zero counts without evaluating
+casts. Lossy conversions can require additional checks during DDL.
+
+PostgreSQL locks the affected tables in schema and table name order with
+`ACCESS EXCLUSIVE` before the grouped checks. The checks, catalog recheck and
+DDL use one connection and transaction. Reads and writes on locked tables
+wait until commit or rollback. Other DDL still takes its normal database
+locks. A structural preview holds no such reservation between calls.
+SQLite uses its database-wide `BEGIN IMMEDIATE` write reservation during
+rebuilds. MySQL, SQL Server and DuckDB retain their dialect-specific
+execution safeguards and do not provide this PostgreSQL locking guarantee.
+
+#### Deprecated entry points
+
+`plan_migration` retains eager data checks and `apply_migration` requires
+the previous identifier. Both issue `DeprecationWarning`. To migrate callers
+that need preflight loss information, use `migration_plan(..., analyze=True)`
+and pass its full result to `migrate`. Otherwise use the structural preview
+or call `migrate` directly.
+
 ### Review a plan, then apply that plan
 
 A plan contains:
@@ -130,7 +195,9 @@ A plan contains:
 | Field | Meaning |
 | --- | --- |
 | `plan_id` | Fingerprint of the inspected destination, current and desired structures, generated SQL, warnings, removal policy and options |
-| `sql` | Commands proposed for execution |
+| `sql` | Proposed SQL, provisional until conversion analysis |
+| `conversions` | When present, affected columns per table with source and target types. Analysis adds table `rows` and per-column `incompatible` and `nulls` |
+| `analysis_id` | Fingerprint of the resolved plan and counts when conversions were analyzed |
 | `warnings` | Diagnostics, including features the target cannot represent |
 | `skipped` | Unsupported features or operations omitted from the plan (legacy strings) |
 | `skipped_changes` | Structured omissions: `capability`, `context`, `warning` |
@@ -143,7 +210,7 @@ original value: `'0042'` to integer and `42.50` to integer both lose a value.
 Lost values block the plan by default. `force` sets each lost value to NULL.
 `backup` implies `force` and also keeps the original values, with their type, in
 `<column>_bck`. The backup column exists only when a value is lost. Pass the same
-options to `apply_migration` as to the reviewed plan. Its result adds `backups`,
+options to `migrate` as to the reviewed plan. Its result adds `backups`,
 the report of `verifyConversionBackups()`: one entry per backup column created.
 
 `database_for(implementation, connection_params, application_schemas=...)`
@@ -155,7 +222,7 @@ sqlite3 connection with its schemas already attached, and never closes it.
 Keep the `plan_id` together with the desired document and removal policy that
 were reviewed. The database facade can be closed after planning and recreated
 with the same connection and schema settings for application.
-`apply_migration(db, structure, expected_plan=reviewed_plan_id)` prepares a new
+`migrate(db, structure, expected_plan=reviewed_plan_id)` prepares a new
 plan against the live database and compares its fingerprint with that identifier:
 
 - `StaleMigrationPlan` means the identifier is missing or the plan changed.
@@ -164,7 +231,8 @@ plan against the live database and compares its fingerprint with that identifier
   executed, even if part of the proposed SQL is supported. Adjust the desired
   model or target capabilities before planning again.
 - On success, `execution` reports the execution mode and completed phases;
-  `remaining` contains a fresh post-apply plan. `verified` is true only when
+  `remaining` contains a fresh post-DDL plan. If no phase ran, the service can
+  return a copy of the current empty plan. `verified` is true only when
   that residual plan has no SQL and no skipped operations.
 
 `verified=False` does not undo executed statements. An error during post-apply
@@ -179,7 +247,7 @@ does not have. It does not enable inference of renames.
 
 ### Connection ownership
 
-The caller owns database facades passed to `plan_migration`, `apply_migration`
+The caller owns database facades passed to `migration_plan`, `migrate`
 and `SqlMigrator`. Always close them in `finally`, including when planning,
 validation, execution or verification raises an error, as in the quickstart.
 The functions in `editor_service` instead receive connection parameters, create
@@ -206,7 +274,7 @@ reviewed_plan_id = plan["plan_id"]
 db = PgDatabase({"dbname": "mydb", "host": "localhost"},
                 application_schemas=["library"])
 try:
-    result = apply_migration(db, structure, expected_plan=reviewed_plan_id)
+    result = migrate(db, structure, expected_plan=reviewed_plan_id)
 except MigrationExecutionError as error:
     print(error.phase)
     print(error.rolled_back)
@@ -217,7 +285,7 @@ finally:
 ```
 
 There is no automatic retry or reanalysis in the failing invocation. After
-fixing the cause, call `plan_migration` again, review the residual SQL and use
+fixing the cause, call `migration_plan` again, review the residual SQL and use
 that new identifier for application. A new plan introspects the actual
 database state and shows only the residual additive discrepancy. This is also
 the recovery path for MySQL: statements committed before the error are seen as
@@ -664,7 +732,7 @@ asqueel-migrate check < job.json            # 0: no SQL needed; 1: SQL needed
 
 Each command calculates its own migration. The CLI calls `SqlMigrator` directly
 and does not accept a reviewed `plan_id` or enforce the service's
-`UnsupportedMigration` check. Use `plan_migration` and `apply_migration` when you
+`UnsupportedMigration` check. Use `migration_plan` and `migrate` when you
 need those guarantees. CLI `check` reports whether SQL was generated; it does
 not certify structural equality or the absence of unsupported features.
 
