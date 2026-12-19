@@ -53,7 +53,7 @@ SQLite needs no extra (stdlib driver). `all` includes all the extras listed abov
 
 ## Quickstart
 
-The development API uses `migration_plan` and `migrate`. Version 0.6.0 uses
+Version 0.6.1 introduces `migration_plan` and `migrate`. Version 0.6.0 uses
 `plan_migration` and `apply_migration` with `expected_plan=plan["plan_id"]`.
 Those calls remain supported with a deprecation warning. The new planner
 only checks conversion data on request (`analyze=True`). Execution always

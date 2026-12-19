@@ -6,6 +6,8 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-20
+
 ### Added
 
 - Run `migrate` immediately or pass a reviewed plan or identifier. Database

@@ -123,7 +123,7 @@ It checks structural and semantic rules, plus the packaged JSON Schema when
 the optional `validation` extra is installed. Malformed containers raise
 `SqlValidationError` with field paths even without that extra.
 
-### Run immediately or require a reviewed plan (unreleased)
+### Run immediately or require a reviewed plan (0.6.1)
 
 For an immediate migration, call `result = db.migrate(structure)` or use the
 equivalent function `migrate(db, structure)` from `asqueel_migration`.
@@ -485,7 +485,7 @@ not modified during preparation.
 `name → null | "DESC"`. `with_options` is passed through to the
 dialect writer.
 
-#### PostgreSQL operator classes (unreleased, #50)
+#### PostgreSQL operator classes (0.6.0, #50)
 
 Use an optional `opclasses` map alongside `columns` on an index. In the
 normalized model the same map lives in `attributes.opclasses`. For example,
