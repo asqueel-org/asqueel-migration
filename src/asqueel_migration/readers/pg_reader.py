@@ -244,9 +244,10 @@ class PgReader(BaseReader):
 
     reads_generated_expressions = True
 
-    def __init__(self, connection_params=None):
+    def __init__(self, connection_params=None, *, connection=None):
         super().__init__(connection_params)
         self.index_opclasses = {}
+        self._borrowed = connection
         self._conn = None
 
     def dbname(self):
@@ -261,6 +262,9 @@ class PgReader(BaseReader):
         A missing database raises :class:`NonExistingDbException`; any
         other connection failure raises :class:`SqlConnectionException`.
         """
+        if self._borrowed is not None:
+            self._conn = self._borrowed
+            return
         import psycopg  # optional dependency (postgresql extra)
         try:
             if isinstance(self.connection_params, str):
@@ -276,7 +280,7 @@ class PgReader(BaseReader):
 
     def close(self):
         """Close the database connection if open."""
-        if self._conn:
+        if self._conn and self._borrowed is None:
             self._conn.close()
             self._conn = None
 

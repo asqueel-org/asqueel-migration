@@ -53,9 +53,15 @@ SQLite needs no extra (stdlib driver). `all` includes all the extras listed abov
 
 ## Quickstart
 
+Version 0.6.1 introduces `migration_plan` and `migrate`. Version 0.6.0 uses
+`plan_migration` and `apply_migration` with `expected_plan=plan["plan_id"]`.
+Those calls remain supported with a deprecation warning. The new planner
+only checks conversion data on request (`analyze=True`). Execution always
+checks the data. Pass the full analyzed plan to check its counts again.
+
 ```python
 from asqueel_migration import (
-    JsonStructureProducer, PgDatabase, apply_migration, plan_migration,
+    JsonStructureProducer, PgDatabase, migration_plan, migrate,
 )
 
 model = {
@@ -77,10 +83,10 @@ db = PgDatabase({"dbname": "mydb", "host": "localhost"},
                 application_schemas=["public"])
 # Pre-create mydb when using public; see docs/known_limits.md.
 try:
-    plan = plan_migration(db, structure)
+    plan = migration_plan(db, structure)
     print(plan["sql"], plan["warnings"])
     # After reviewing the plan:
-    # apply_migration(db, structure, expected_plan=plan["plan_id"])
+    # migrate(db, structure, expected_plan=plan)
 finally:
     db.closeConnection()
 ```
@@ -161,15 +167,15 @@ The former `[app]` extra and `asqueel_migration.app.EditorApp` import are remove
 in 0.2. Python callers and the database CLI remain in this package.
 
 ```python
-from asqueel_migration import plan_migration, apply_migration
+from asqueel_migration import migration_plan, migrate
 
 # db is a caller-owned PgDatabase/SqliteDatabase/etc.
 # desired is normalized JSON text or a Python dictionary.
 try:
-    plan = plan_migration(db, desired)
+    plan = migration_plan(db, desired, analyze=True)
     print(plan["sql"], plan["warnings"])
     # After reviewing the plan:
-    result = apply_migration(db, desired, expected_plan=plan["plan_id"])
+    result = migrate(db, desired, expected_plan=plan)
     assert result["verified"], result["remaining"]
 finally:
     db.closeConnection()
@@ -191,7 +197,7 @@ and does not redirect creation to another database.
 
 Plan identifiers cover the desired/current structure and generated commands.
 They detect drift before execution, but do not prevent concurrent external DDL.
-Unsupported operations block `apply_migration`; post-apply verification reports
+Unsupported operations block `migrate`; post-apply verification reports
 remaining differences without pretending that already applied DDL was undone.
 The legacy XML helpers in `editor_service` remain transport-independent.
 

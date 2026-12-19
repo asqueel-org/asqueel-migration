@@ -158,6 +158,9 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
                  backup=False,
                  *, structure=None):
         self.db = db
+        self._conversion_checks = None
+        self._conversion_connection = None
+        self._conversion_reader = None
         self.extensions = extensions.split(',') if extensions else []
         self.commands = {}
         self.sql_commands = {
@@ -216,6 +219,9 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
         'removed' events are skipped if ``removeDisabled`` is True.
         Entities in read-only schemas are ignored.
         """
+        # A low-level caller may execute these commands much later. PostgreSQL
+        # rechecks its recorded conversion assumptions under the same DDL lock.
+        self._conversion_guards = {}
         self._planned_backups = {}
         self._applied_backups = {}
         self.prepareStructures()
@@ -244,8 +250,8 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
                         continue
                     desired = self.ormStructure['root']['schemas'][schema]['tables'][table]['columns']
                     statements, losses, problem = conversion_plan(
-                        self.db, schema, table, list(changes.values()), desired,
-                        force=self.force, backup=self.backup)
+                        self._conversion_connection or self.db, schema, table, list(changes.values()), desired,
+                        force=self.force, backup=self.backup, checks=self._conversion_checks)
                     for column, count in (losses.items() if self.backup else ()):
                         old = self.sqlStructure['root']['schemas'][schema]['tables'][table]['columns'][column]
                         self._planned_backups[f'{schema}.{table}.{column}'] = {
@@ -408,7 +414,7 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
         Args:
             schemas: List of schemas to inspect.
         """
-        reader = self.db.adapter.reader
+        reader = self._conversion_reader or self.db.adapter.reader
         self.sqlStructure = reader.get_json_struct(self.db.get_dbname(), schemas=schemas)
         self.column_unique_objects = copy.deepcopy(reader.column_unique_objects)
         self._match_explicit_unique_indexes(reader)

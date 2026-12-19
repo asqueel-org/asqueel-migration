@@ -183,6 +183,18 @@ class Database(ABC):
     used by the migrator and database readers.
     """
 
+    def migrationPlan(self, structure, *, analyze=False, **options):
+        """Return the proposed changes for a normalized structure."""
+        from .service import migration_plan
+
+        return migration_plan(self, structure, analyze=analyze, **options)
+
+    def migrate(self, structure, *, expected_plan=None, **options):
+        """Apply immediately or check a reviewed plan before execution."""
+        from .service import migrate
+
+        return migrate(self, structure, expected_plan=expected_plan, **options)
+
     @property
     @abstractmethod
     def adapter(self):

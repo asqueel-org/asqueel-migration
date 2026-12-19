@@ -1,7 +1,7 @@
 # Release Asqueel Migration
 
 Distribution: `asqueel-migration`. Python package: `asqueel_migration`.
-Repository: `asqueel-org/asqueel-migration`. Release version: `0.6.0`.
+Repository: `asqueel-org/asqueel-migration`. Release version: `0.6.1`.
 The single version source is `src/asqueel_migration/__init__.py`; Hatch reads it
 for both wheel and source archive. See [CHANGELOG.md](CHANGELOG.md).
 The retained historical tags `v0.1.0` and `v0.1.1`
@@ -43,6 +43,10 @@ environment's `site-packages`. Run `pip check`, Ruff and mypy as well.
 For PostgreSQL regressions, use the disposable server selected by
 `GNR_TEST_PG_HOST`, `GNR_TEST_PG_PORT`, `GNR_TEST_PG_USER` and
 `GNR_TEST_PG_PASSWORD`, or the existing `testing.postgresql` fixture.
+
+For 0.6.1, run tests/test_service.py and tests/test_conversion_plans.py
+against the installed wheel. Verify direct execution, stale plans and grouped
+conversion checks on PostgreSQL and SQLite.
 
 For 0.6.0, verify tests/test_index_roundtrip.py and tests/test_vec.py
 with pgvector, including HNSW and IVFFlat operator class changes.

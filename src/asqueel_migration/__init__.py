@@ -43,6 +43,8 @@ from asqueel_migration.service import (
     StaleMigrationPlan,
     UnsupportedMigration,
     apply_migration,
+    migrate,
+    migration_plan,
     plan_migration,
 )
 from asqueel_migration.structures import (
@@ -62,7 +64,7 @@ from asqueel_migration.structures import (
 from asqueel_migration.validation import StructureValidator
 from asqueel_migration.xml_producer import XmlStructureProducer, struct_to_xml
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 
 __all__ = [
     "FORMAT_VERSION",
@@ -83,6 +85,8 @@ __all__ = [
     "UnsupportedMigration",
     "apply_migration",
     "database_for",
+    "migrate",
+    "migration_plan",
     "plan_migration",
     "StructureValidator",
     "XmlStructureProducer",

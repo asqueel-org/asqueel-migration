@@ -34,6 +34,7 @@ outside a transaction.
 import os
 import re
 import sqlite3
+from contextlib import contextmanager
 
 from asqueel_migration.database import BaseAdapter, Database
 from asqueel_migration.exceptions import (
@@ -108,12 +109,30 @@ class SqliteAdapter(BaseAdapter):
         a nonexistent database works end-to-end. A caller's connection is
         used instead, and must be outside a transaction.
         """
+        statements = self._split_statements(sql)
+        rebuild = any(stmt.startswith('CREATE TEMP TABLE "__asq_verify" (') for stmt in statements)
+        with self._transaction(rebuild) as connection:
+            for statement in statements:
+                connection.execute(statement)
+
+    def conversion_transaction(self, tables):
+        # SQLite's write reservation applies to the database, not individual tables.
+        return self._transaction(rebuild=True)
+
+    def conversion_reader(self, connection):
+        return SqliteReader(self.database.connection_params(), schemas=self.database.schema_files(),
+                            connection=connection)
+
+    def execute_conversion_ddl(self, connection, sql):
+        for statement in self._split_statements(sql):
+            connection.execute(statement)
+
+    @contextmanager
+    def _transaction(self, rebuild):
         borrowed = self.database.borrowed_connection
         if borrowed is not None and borrowed.in_transaction:
             raise SqlMigrationError('Commit or rollback before applying a migration')
         connection = borrowed or self._connect_creating()
-        statements = self._split_statements(sql)
-        rebuild = any(stmt.startswith('CREATE TEMP TABLE "__asq_verify" (') for stmt in statements)
         foreign_keys = connection.execute('PRAGMA foreign_keys').fetchone()[0]
         try:
             if rebuild:
@@ -121,8 +140,7 @@ class SqliteAdapter(BaseAdapter):
                 # replacing its schema. Check every attached database before commit.
                 connection.execute('PRAGMA foreign_keys=OFF')
             connection.execute('BEGIN IMMEDIATE' if rebuild else 'BEGIN')
-            for statement in statements:
-                connection.execute(statement)
+            yield connection
             if rebuild:
                 for _, schema, _ in connection.execute('PRAGMA database_list').fetchall():
                     name = self.writer.quote_identifier(schema)

@@ -177,6 +177,6 @@ Use canonical PostgreSQL spellings to avoid repeated changes.
 Views, procedures, custom types and standalone sequences remain
 design proposals. Event trigger creation is not implemented even though the
 structure can represent it. The CLI drives PostgreSQL through `SqlMigrator` and
-does not yet accept a reviewed `plan_id`; use `plan_migration`/`apply_migration`
+does not yet accept a reviewed `plan_id`; use `migration_plan`/`migrate`
 for strict unsupported-operation rejection. XML parsing does not execute XSD
 validation automatically. The HTTP/MCP server is in Asqueel DB Manager.
