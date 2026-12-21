@@ -158,8 +158,10 @@ migrate(db, structure)
   rebuild when foreign keys are on in that transaction.
 - The deprecated `plan_migration` and `apply_migration` are not available with
   the Rust engine.
-- An error of the database driver comes back as `SqlMigrationError` with the
-  message of the server, not as the exception class of the driver.
+- An error of the database driver raises the exception of the Python driver,
+  as with the Python engine: the same class, `str()` text (for PostgreSQL with
+  the `LINE` context of libpq), SQLSTATE or error number. An error of the
+  caller's connection raises the exception object of that connection.
 
 ## Execution safety and recovery
 

@@ -22,6 +22,12 @@ of the caller needs ``PRAGMA foreign_keys=OFF`` before that transaction.
 
 The engine is never selected silently: a missing or incompatible
 ``asqueel-migration-engine`` raises :class:`SqlMigrationError`.
+
+A database error raises the exception of the Python driver, as the Python
+engine does: the Rust engine sends the driver, the class, the ``str()``
+text, the SQLSTATE or error number and the diagnostic fields, and
+:func:`_driver_exception` builds the same exception again. An error of the
+caller's own connection raises the exception object of that connection.
 """
 
 import importlib
@@ -75,19 +81,37 @@ def _encode(value):
     return str(value)
 
 
+def _keep_error(method):
+    """Keep the exception of a session call in ``session.error``, then raise it."""
+    def call(self, *args):
+        try:
+            return method(self, *args)
+        except Exception as error:
+            self.error = error
+            raise
+    return call
+
+
 class SqliteSession:
-    """The session of a caller's ``sqlite3`` connection."""
+    """The session of a caller's ``sqlite3`` connection.
+
+    ``error`` keeps the last exception of the connection.
+    """
 
     def __init__(self, connection):
         self.connection = connection
+        self.error = None
 
+    @_keep_error
     def query(self, sql, parameters):
         rows = self.connection.execute(sql, json.loads(parameters)).fetchall()
         return json.dumps([[_encode(value) for value in row] for row in rows])
 
+    @_keep_error
     def batch(self, sql):
         self.connection.execute(sql)
 
+    @_keep_error
     def in_transaction(self):
         return self.connection.in_transaction
 
@@ -101,7 +125,9 @@ class PgSession:
 
     def __init__(self, connection):
         self.connection = connection
+        self.error = None
 
+    @_keep_error
     def query(self, sql, parameters):
         import psycopg
 
@@ -110,13 +136,55 @@ class PgSession:
             rows = cursor.fetchall() if cursor.description else []
         return json.dumps([[_encode(value) for value in row] for row in rows])
 
+    @_keep_error
     def batch(self, sql):
         self.connection.execute(sql)
 
+    @_keep_error
     def in_transaction(self):
         import psycopg
 
         return self.connection.info.transaction_status != psycopg.pq.TransactionStatus.IDLE
+
+
+def _driver_exception(driver_error):
+    """The exception of the Python driver for a ``driver_error`` of the contract."""
+    driver, kind, message = driver_error['driver'], driver_error['class'], driver_error['message']
+    code = driver_error.get('code')
+    diag = driver_error.get('diag', {})
+    if driver == 'psycopg':
+        import psycopg
+
+        if driver_error.get('sqlstate'):
+            return psycopg.errors.lookup(driver_error['sqlstate'])(message)
+        return getattr(psycopg, kind)(message)
+    if driver == 'sqlite3':
+        import builtins
+        import sqlite3
+
+        error = getattr(sqlite3, kind, None) or getattr(builtins, kind)
+        error = error(message)
+        if code is not None:
+            error.sqlite_errorcode = code
+        return error
+    if driver == 'pymysql':
+        import pymysql
+
+        if code is None:
+            return getattr(pymysql.err, kind)(message)
+        return getattr(pymysql.err, kind)(code, diag['message'], sqlstate=driver_error.get('sqlstate'))
+    if driver == 'pymssql':
+        import pymssql
+
+        if code is None:
+            return getattr(pymssql.exceptions, kind)(message)
+        # pymssql raises ``raise OperationalError, e.args[0]``: the tuple is the args.
+        return getattr(pymssql.exceptions, kind)(code, diag['text'].encode())
+    if driver == 'duckdb':
+        import duckdb
+
+        return getattr(duckdb, kind)(message)
+    return SqlMigrationError(message)
 
 
 def _session(name, implementation, connection):
@@ -128,17 +196,29 @@ def _session(name, implementation, connection):
         f'Only SQLite and PostgreSQL migrate through a caller connection, not {implementation}')
 
 
-def _raise(error):
-    """Raise the exception of a contract error."""
+def _raise(error, caller_error=None):
+    """Raise the exception of a contract error.
+
+    ``caller_error`` is the last exception of the caller's connection: a
+    driver error with the same text is that exception.
+    """
     from asqueel_migration.service import StaleMigrationPlan, UnsupportedMigration
 
     kind, message = error['type'], error['message']
+    driver_error = None
+    if 'driver_error' in error:
+        if caller_error is not None and str(caller_error) == error['driver_error']['message']:
+            driver_error = caller_error
+        else:
+            driver_error = _driver_exception(error['driver_error'])
+    if kind == 'DriverError':
+        raise driver_error
     if kind == 'SqlValidationError':
         raise SqlValidationError(error['errors'])
     if kind == 'SqlConnectionException':
         raise SqlConnectionException(error['dbname'], error['original_error'])
     if kind == 'MigrationExecutionError':
-        raise MigrationExecutionError(error['phase'], error['original_error'],
+        raise MigrationExecutionError(error['phase'], driver_error or error['original_error'],
                                       rolled_back=error['rolled_back'],
                                       partial_state_possible=error['partial_state_possible'])
     classes = {
@@ -193,9 +273,11 @@ class RustDatabase:
                'application_schemas': self.application_schemas,
                'read_only_schemas': self.read_only_schemas,
                'tenant_schemas': self.tenant_schemas, 'request': request}
+        if self._session is not None:
+            self._session.error = None
         response = json.loads(self._engine.run(json.dumps(job), self._session))
         if not response['ok']:
-            _raise(response['error'])
+            _raise(response['error'], self._session.error if self._session is not None else None)
         return response['result']
 
     def migrationPlan(self, structure, *, analyze=False, **options):

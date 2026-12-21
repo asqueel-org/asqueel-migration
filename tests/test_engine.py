@@ -88,3 +88,31 @@ def test_rust_engine_plans_and_migrates_like_python(tmp_path):
         results[engine] = (plan["sql"], result["remaining"], result["verified"])
     assert results["python"] == results["rust"]
     assert isinstance(database_for("sqlite", {"dbname": "x"}, engine="rust"), RustDatabase)
+
+
+@pytest.mark.parametrize("driver_error, module, kind, text, args", [
+    ({"driver": "psycopg", "class": "", "message": "operator does not exist", "sqlstate": "42883"},
+     "psycopg", "UndefinedFunction", "operator does not exist", ("operator does not exist",)),
+    ({"driver": "sqlite3", "class": "IntegrityError", "message": "UNIQUE constraint failed: t.a", "code": 2067},
+     "sqlite3", "IntegrityError", "UNIQUE constraint failed: t.a", ("UNIQUE constraint failed: t.a",)),
+    ({"driver": "pymysql", "class": "IntegrityError", "message": "(1062, \"Duplicate entry '1'\")", "code": 1062,
+      "sqlstate": "23000", "diag": {"message": "Duplicate entry '1'"}},
+     "pymysql", "IntegrityError", "(1062, \"Duplicate entry '1'\")", (1062, "Duplicate entry '1'")),
+    ({"driver": "pymssql", "class": "IntegrityError", "message": "(2627, b'x')", "code": 2627,
+      "diag": {"text": "x"}},
+     "pymssql", "IntegrityError", "(2627, b'x')", (2627, b"x")),
+    ({"driver": "duckdb", "class": "ConstraintException", "message": "Constraint Error: duplicate"},
+     "duckdb", "ConstraintException", "Constraint Error: duplicate", ("Constraint Error: duplicate",)),
+])
+def test_driver_errors_become_the_exceptions_of_the_python_drivers(driver_error, module, kind, text, args):
+    from asqueel_migration.engine import _driver_exception
+
+    package = pytest.importorskip(module)
+    classes = {"psycopg": "errors", "pymysql": "err", "pymssql": "exceptions"}
+    error = _driver_exception(driver_error)
+    expected = getattr(getattr(package, classes[module]) if module in classes else package, kind)
+    assert (type(error), str(error), error.args) == (expected, text, args)
+    if module == "sqlite3":
+        assert error.sqlite_errorcode == 2067
+    if module == "pymysql":
+        assert error.sqlstate == "23000"
