@@ -5,7 +5,14 @@ import types
 
 import pytest
 
-from asqueel_migration import JsonStructureProducer, RustDatabase, SqliteDatabase, database_for, migrate, migration_plan
+from asqueel_migration import (
+    JsonStructureProducer,
+    RustDatabase,
+    SqliteDatabase,
+    database_for,
+    migrate,
+    migration_plan,
+)
 from asqueel_migration.engine import CONTRACT, RUST_ENGINE_SERIES
 from asqueel_migration.exceptions import SqlMigrationError, SqlValidationError
 from asqueel_migration.service import StaleMigrationPlan
