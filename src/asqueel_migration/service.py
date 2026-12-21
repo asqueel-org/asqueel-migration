@@ -106,6 +106,10 @@ def _resolve(migrator, preview, force, connection=None):
 def migration_plan(database, structure, *, analyze=False, allow_removals=False, force=False,
                    backup=False, ignore_constraint_name=True):
     """Preview structural changes. With analyze=True also fingerprint the conversion counts."""
+    if getattr(database, 'engine', 'python') == 'rust':
+        return database.migrationPlan(structure, analyze=analyze, allow_removals=allow_removals,
+                                      force=force, backup=backup,
+                                      ignore_constraint_name=ignore_constraint_name)
     migrator, plan = _prepare(database, structure, allow_removals, force=force, backup=backup,
                               ignore_constraint_name=ignore_constraint_name, collect=True)
     _structural_plan(migrator, plan)
@@ -124,6 +128,8 @@ def plan_migration(database, structure, *, allow_removals=False, force=False, ba
     index name differences (see :class:`SqlMigrator`). ``empty`` is False
     when SQL is planned or a generated expression changed.
     """
+    if getattr(database, 'engine', 'python') == 'rust':
+        raise SqlMigrationError("plan_migration is not available with engine='rust'; use migration_plan")
     warnings.warn('plan_migration is deprecated; use migration_plan(..., analyze=True)',
                   DeprecationWarning, stacklevel=2)
     return _prepare(database, structure, allow_removals, force=force, backup=backup,
@@ -143,6 +149,8 @@ def apply_migration(database, structure, *, expected_plan, allow_removals=False,
     would drop it. ``verified`` reports that comparison, not transactional
     rollback.
     """
+    if getattr(database, 'engine', 'python') == 'rust':
+        raise SqlMigrationError("apply_migration is not available with engine='rust'; use migrate")
     warnings.warn('apply_migration is deprecated; use migrate(..., expected_plan=plan)',
                   DeprecationWarning, stacklevel=2)
     if not isinstance(expected_plan, str) or not expected_plan:
@@ -158,6 +166,9 @@ def migrate(database, structure, *, expected_plan=None, allow_removals=False, fo
     Pass a plan dictionary or its identifier. Only freshly generated SQL is
     executed. The result has the same fields as :func:`apply_migration`.
     """
+    if getattr(database, 'engine', 'python') == 'rust':
+        return database.migrate(structure, expected_plan=expected_plan, allow_removals=allow_removals,
+                                force=force, backup=backup, ignore_constraint_name=ignore_constraint_name)
     return _migrate(database, structure, expected_plan, allow_removals, force, backup,
                     ignore_constraint_name, legacy=False)
 

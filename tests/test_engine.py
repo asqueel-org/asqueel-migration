@@ -1,0 +1,90 @@
+"""Selection of the migration engine: database_for(..., engine=...)."""
+import sqlite3
+import sys
+import types
+
+import pytest
+
+from asqueel_migration import JsonStructureProducer, RustDatabase, SqliteDatabase, database_for, migrate, migration_plan
+from asqueel_migration.engine import CONTRACT, RUST_ENGINE_SERIES
+from asqueel_migration.exceptions import SqlMigrationError, SqlValidationError
+from asqueel_migration.service import StaleMigrationPlan
+
+
+def structure():
+    return JsonStructureProducer({"db": "example", "schemas": [{"name": "main", "tables": [
+        {"name": "items", "pkey": "id", "columns": [{"name": "id", "dtype": "L"}, {"name": "label", "dtype": "T"}]},
+    ]}]}).get_json_struct()
+
+
+@pytest.fixture
+def engine_module(monkeypatch):
+    """Replace the Rust engine package with a stand-in."""
+    def install(module):
+        monkeypatch.setitem(sys.modules, "asqueel_migration_engine", module)
+    return install
+
+
+def test_python_is_the_default(tmp_path):
+    assert isinstance(database_for("sqlite", {"dbname": str(tmp_path / "x.db")}), SqliteDatabase)
+
+
+def test_unknown_engine_is_refused(tmp_path):
+    with pytest.raises(SqlMigrationError, match=r"^Unknown migration engine 'go': use 'python' or 'rust'$"):
+        database_for("sqlite", {"dbname": str(tmp_path / "x.db")}, engine="go")
+
+
+def test_missing_engine_gives_the_install_command(tmp_path, engine_module):
+    engine_module(None)
+    with pytest.raises(SqlMigrationError) as raised:
+        database_for("sqlite", {"dbname": str(tmp_path / "x.db")}, engine="rust")
+    assert str(raised.value) == (f"engine='rust' needs the package asqueel-migration-engine {RUST_ENGINE_SERIES}.x; "
+                                 "install it with: pip install 'asqueel-migration[rust]'")
+
+
+@pytest.mark.parametrize("version, contract", [("0.4.9", CONTRACT), ("0.6.0", CONTRACT),
+                                               (f"{RUST_ENGINE_SERIES}.0", "asqueel-migration/2")])
+def test_incompatible_engine_is_refused(tmp_path, engine_module, version, contract):
+    engine_module(types.SimpleNamespace(__version__=version, CONTRACT=contract, run=None))
+    with pytest.raises(SqlMigrationError) as raised:
+        database_for("sqlite", {"dbname": str(tmp_path / "x.db")}, engine="rust")
+    assert str(raised.value) == (f"asqueel-migration-engine {version} (contract {contract}) does not match: "
+                                 f"asqueel-migration needs {RUST_ENGINE_SERIES}.x with contract {CONTRACT}")
+
+
+def test_caller_connection_only_for_sqlite_and_postgres(engine_module):
+    engine_module(types.SimpleNamespace(__version__=f"{RUST_ENGINE_SERIES}.0", CONTRACT=CONTRACT, run=None))
+    with pytest.raises(SqlMigrationError, match="^Only SQLite and PostgreSQL migrate through a caller connection"):
+        database_for("duckdb", {"dbname": "x.duckdb"}, engine="rust", connection=object())
+
+
+def test_deprecated_services_are_refused_on_the_rust_engine(engine_module, tmp_path):
+    from asqueel_migration import apply_migration, plan_migration
+
+    engine_module(types.SimpleNamespace(__version__=f"{RUST_ENGINE_SERIES}.0", CONTRACT=CONTRACT, run=None))
+    db = database_for("sqlite", {"dbname": str(tmp_path / "x.db")}, engine="rust")
+    with pytest.raises(SqlMigrationError, match="plan_migration is not available with engine='rust'"):
+        plan_migration(db, structure())
+    with pytest.raises(SqlMigrationError, match="apply_migration is not available with engine='rust'"):
+        apply_migration(db, structure(), expected_plan="x")
+
+
+def test_rust_engine_plans_and_migrates_like_python(tmp_path):
+    pytest.importorskip("asqueel_migration_engine")
+    results = {}
+    for engine in ("python", "rust"):
+        # The plan identifier includes the database name: both engines start from the same empty file.
+        path = tmp_path / "example.db"
+        path.unlink(missing_ok=True)
+        sqlite3.connect(path).close()
+        db = database_for("sqlite", {"dbname": str(path)}, application_schemas=["main"], engine=engine)
+        plan = migration_plan(db, structure(), analyze=True)
+        result = migrate(db, structure(), expected_plan=plan)
+        with pytest.raises(StaleMigrationPlan, match="The migration plan changed"):
+            migrate(db, {**structure()}, expected_plan="0" * 64)
+        with pytest.raises(SqlValidationError):
+            migration_plan(db, {"root": {"entity": "db"}})
+        db.closeConnection()
+        results[engine] = (plan["sql"], result["remaining"], result["verified"])
+    assert results["python"] == results["rust"]
+    assert isinstance(database_for("sqlite", {"dbname": "x"}, engine="rust"), RustDatabase)

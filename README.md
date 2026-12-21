@@ -50,6 +50,7 @@ pip install "asqueel-migration[postgresql]"
 Extras: `postgresql` (psycopg 3), `mysql` (PyMySQL), `mssql`
 (pymssql), `duckdb` (duckdb 2.0+, Python 3.11+), `validation` (jsonschema), `docs`, `dev`, `all`.
 SQLite needs no extra (stdlib driver). `all` includes all the extras listed above.
+The extra `rust` installs the Rust engine (see [Rust engine](#rust-engine)); `all` does not include it.
 
 ## Quickstart
 
@@ -128,6 +129,37 @@ engine (`dictdiffer`) emits added/changed/removed events; the command
 builder turns them into dialect-specific DDL; the executor assembles
 and applies it. The JSON Schema of the contract is packaged as
 `structure-1.0.json`.
+
+## Rust engine
+
+`database_for(..., engine="rust")` selects the Rust engine, the package
+`asqueel-migration-engine`. The engine is a translation of this package.
+`migration_plan` and `migrate` give the same plans, plan identifiers, SQL,
+results and exceptions. A plan from one engine is valid for the other when
+both use the same connection parameters.
+
+```bash
+pip install "asqueel-migration[rust]"
+```
+
+```python
+from asqueel_migration import database_for, migrate
+
+db = database_for("sqlite", {"dbname": "app.db"}, engine="rust")
+migrate(db, structure)
+```
+
+- The default engine is `"python"`. There is no automatic fallback: a missing
+  engine, or an engine that is not 0.5.x with the contract
+  `asqueel-migration/1`, gives a `SqlMigrationError` with the install command.
+- `connection=` accepts a `sqlite3` or `psycopg` connection of the caller, for
+  SQLite and PostgreSQL. In a transaction of the caller the engine works in the
+  savepoint `asqueel_migration` and does not commit. It refuses a SQLite table
+  rebuild when foreign keys are on in that transaction.
+- The deprecated `plan_migration` and `apply_migration` are not available with
+  the Rust engine.
+- An error of the database driver comes back as `SqlMigrationError` with the
+  message of the server, not as the exception class of the driver.
 
 ## Execution safety and recovery
 
