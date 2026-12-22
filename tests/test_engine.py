@@ -154,8 +154,8 @@ def test_engine_service_contract_and_reviewed_plan(engine_module):
         assert session is None
         job = json.loads(payload)
         request = job.pop("request")
-        assert job == dict(backend="sqlite", connection={"dbname": "example.db"},
-                           application_schemas=["main"], tenant_schemas=["tenant"], read_only_schemas=["shared"])
+        assert job == {"backend": "sqlite", "connection": {"dbname": "example.db"},
+                       "application_schemas": ["main"], "tenant_schemas": ["tenant"], "read_only_schemas": ["shared"]}
         assert request["contract"] == CONTRACT
         calls.append(request)
         return json.dumps({"ok": True, "result": {"catalog": {"tables": []}, "plan_id": "reviewed"}})
@@ -192,10 +192,12 @@ def test_caller_driver_error_and_transaction_are_preserved(engine_module):
             session.batch("INSERT INTO t VALUES (1)")
         failures.append(raised.value)
         assert session.error is raised.value
-        error = dict(type="MigrationExecutionError", phase="apply", rolled_back=True,
-                     partial_state_possible=False, message="failed",
-                     driver_error=dict(message=str(raised.value)))
-        return json.dumps(dict(ok=False, error=error))
+        error = {
+            "type": "MigrationExecutionError", "phase": "apply", "rolled_back": True,
+            "partial_state_possible": False, "message": "failed",
+            "driver_error": {"message": str(raised.value)},
+        }
+        return json.dumps({"ok": False, "error": error})
 
     engine_module(types.SimpleNamespace(__version__="0.5.0", CONTRACT=CONTRACT, run=run))
     conn = sqlite3.connect(":memory:")
@@ -224,15 +226,15 @@ def test_service_errors_and_encoded_session_values():
 
     assert _encode((memoryview(b"ab"), [None, 42, "è"])) == [[97, 98], [None, 42, "è"]]
     with pytest.raises(SqlValidationError) as invalid:
-        _raise(dict(type="SqlValidationError", message="invalid", errors=["missing table", "bad type"]))
+        _raise({"type": "SqlValidationError", "message": "invalid", "errors": ["missing table", "bad type"]})
     assert invalid.value.errors == ["missing table", "bad type"]
     with pytest.raises(SqlConnectionException) as unavailable:
-        _raise(dict(type="SqlConnectionException", message="failed", dbname="example", original_error="offline"))
+        _raise({"type": "SqlConnectionException", "message": "failed", "dbname": "example", "original_error": "offline"})
     assert unavailable.value.dbname == "example"
     with pytest.raises(StaleMigrationPlan, match="changed"):
-        _raise(dict(type="StaleMigrationPlan", message="changed"))
+        _raise({"type": "StaleMigrationPlan", "message": "changed"})
     with pytest.raises(SqlMigrationError, match="NewError: detail"):
-        _raise(dict(type="NewError", message="detail"))
+        _raise({"type": "NewError", "message": "detail"})
     with pytest.raises(sqlite3.OperationalError, match="locked"):
-        _raise(dict(type="DriverError", message="locked",
-                    driver_error={"driver": "sqlite3", "class": "OperationalError", "message": "locked"}))
+        _raise({"type": "DriverError", "message": "locked",
+                "driver_error": {"driver": "sqlite3", "class": "OperationalError", "message": "locked"}})
