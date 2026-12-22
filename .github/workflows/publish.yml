@@ -73,12 +73,14 @@ jobs:
             smoke_dir=$(mktemp -d)
             python -m venv "$smoke_dir"
             "$smoke_dir/bin/python" -m pip install "$artifact"
+            "$smoke_dir/bin/python" -I -c "from importlib.util import find_spec; assert find_spec('asqueel_migration_engine') is None"
             (cd /tmp && "$smoke_dir/bin/python" -c "import asqueel_migration; from importlib.metadata import version; assert asqueel_migration.__version__ == version('asqueel-migration')")
           done
       - name: Exercise the installed wheel against tests in the source distribution
         run: |
-          python -m pip install "$(echo dist/*.whl)[validation,postgresql]" pytest
+          python -m pip install "$(echo dist/*.whl)[validation,postgresql,rust]" pytest
           python -m pip check
+          python -I -c "from asqueel_migration.engine import load_rust_engine; print(load_rust_engine().__version__)"
           mkdir "$RUNNER_TEMP/release-tests"
           tar -xzf dist/*.tar.gz --strip-components=1 -C "$RUNNER_TEMP/release-tests"
           cd "$RUNNER_TEMP/release-tests"
