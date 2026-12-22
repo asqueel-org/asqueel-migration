@@ -60,7 +60,7 @@ def load_rust_engine():
     except ImportError as error:
         raise SqlMigrationError(
             f"engine='rust' needs the package {RUST_ENGINE_PACKAGE} {RUST_ENGINE_SERIES}.x; "
-            "install a compatible engine wheel before selecting Rust") from error
+            "run python -m pip install 'asqueel-migration[rust]'") from error
     version = getattr(engine, '__version__', '')
     contract = getattr(engine, 'CONTRACT', '')
     if version.rsplit('.', 1)[0] != RUST_ENGINE_SERIES or contract != CONTRACT:

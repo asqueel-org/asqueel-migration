@@ -50,7 +50,7 @@ pip install "asqueel-migration[postgresql]"
 Extras: `postgresql` (psycopg 3), `mysql` (PyMySQL), `mssql`
 (pymssql), `duckdb` (duckdb 2.0+, Python 3.11+), `validation` (jsonschema), `docs`, `dev`, `all`.
 SQLite needs no extra (stdlib driver). `all` includes all the extras listed above.
-The extra `rust` installs the Rust engine (see [Rust engine](#rust-engine)); `all` does not include it.
+The [optional Rust engine](#optional-rust-engine) has its own `rust` extra, excluded from `all`.
 
 ## Quickstart
 
@@ -134,10 +134,15 @@ and applies it. The JSON Schema of the contract is packaged as
 ## Optional Rust engine
 
 Python is the reference implementation and works without native bindings.
-To opt in, install a compatible `asqueel-migration-engine` 0.5.x wheel from
-the [Rust project](https://github.com/asqueel-org/asqueel-migration-rs)
-separately. The native package is not included in this release. Select it
-explicitly on each database that should use it.
+To install the separate `asqueel-migration-engine` 0.5.x package alongside it, run
+
+```bash
+python -m pip install "asqueel-migration[rust]"
+```
+
+The 0.5.0 wheels support CPython 3.10+ on Linux x86-64 (glibc 2.28+) and
+macOS 11+ on Apple silicon. On other platforms use the Python installation.
+Select Rust explicitly on each database that should use it.
 
 ```python
 from asqueel_migration import database_for, migrate

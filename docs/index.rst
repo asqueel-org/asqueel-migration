@@ -17,6 +17,20 @@ The producer guide covers normalized input, reviewed ``migration_plan`` /
 HTTP, OpenAPI, MCP and backup/restore belong to the separate
 `Asqueel DB Manager <https://github.com/asqueel-org/asqueel-dbmanager>`_ application.
 
+Optional Rust engine
+--------------------
+
+Python is the default. Install the separate 0.5.x engine on supported platforms
+with the following command.
+
+.. code-block:: bash
+
+   python -m pip install "asqueel-migration[rust]"
+
+Choose the engine for each database with
+``database_for("sqlite", {"dbname": "app.db"}, engine="rust")``.
+The ``all`` extra excludes Rust.
+
 .. toctree::
    :maxdepth: 2
    :caption: Contents

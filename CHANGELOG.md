@@ -6,6 +6,14 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-12-22
+
+### Added
+
+- Install the optional 0.5.x native engine with `pip install "asqueel-migration[rust]"`.
+  Both the default installation and `[all]` keep Python as the only bundled engine.
+  Select Rust explicitly with `engine="rust"`.
+
 ## [0.7.0] — 2026-12-22
 
 ### Added

@@ -3,8 +3,10 @@ import json
 import sqlite3
 import sys
 import types
+from importlib.metadata import requires
 
 import pytest
+from packaging.requirements import Requirement
 
 from asqueel_migration import (
     JsonStructureProducer,
@@ -33,6 +35,21 @@ def engine_module(monkeypatch):
     return install
 
 
+def test_rust_extra_matches_the_supported_engine_series():
+    dependencies = [Requirement(item) for item in requires("asqueel-migration") or []]
+    engine, = [dep for dep in dependencies if dep.name == "asqueel-migration-engine"]
+    assert engine.marker and engine.marker.evaluate({"extra": "rust"})
+    for extra in ("", "all"):
+        assert not engine.marker.evaluate({"extra": extra})
+        assert not any(dep.name == "asqueel-migration" and "rust" in dep.extras
+                       and (not dep.marker or dep.marker.evaluate({"extra": extra}))
+                       for dep in dependencies)
+    assert f"{RUST_ENGINE_SERIES}.0" in engine.specifier
+    assert f"{RUST_ENGINE_SERIES}.99" in engine.specifier
+    assert "0.4.9" not in engine.specifier
+    assert "0.6.0" not in engine.specifier
+
+
 def test_python_is_the_default(tmp_path):
     assert isinstance(database_for("sqlite", {"dbname": str(tmp_path / "x.db")}), SqliteDatabase)
 
@@ -47,7 +64,7 @@ def test_missing_engine_explains_the_required_wheel(tmp_path, engine_module):
     with pytest.raises(SqlMigrationError) as raised:
         database_for("sqlite", {"dbname": str(tmp_path / "x.db")}, engine="rust")
     assert str(raised.value) == (f"engine='rust' needs the package asqueel-migration-engine {RUST_ENGINE_SERIES}.x; "
-                                 "install a compatible engine wheel before selecting Rust")
+                                 "run python -m pip install 'asqueel-migration[rust]'")
 
 
 @pytest.mark.parametrize("version, contract", [("0.4.9", CONTRACT), ("0.6.0", CONTRACT),
