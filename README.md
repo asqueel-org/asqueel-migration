@@ -50,9 +50,11 @@ pip install "asqueel-migration[postgresql]"
 Extras: `postgresql` (psycopg 3), `mysql` (PyMySQL), `mssql`
 (pymssql), `duckdb` (duckdb 2.0+, Python 3.11+), `validation` (jsonschema), `docs`, `dev`, `all`.
 SQLite needs no extra (stdlib driver). `all` includes all the extras listed above.
+The extra `rust` installs the Rust engine (see [Rust engine](#rust-engine)); `all` does not include it.
 
 ## Quickstart
 
+Version 0.7.0 adds explicit engine selection. Python remains the default.
 Version 0.6.1 introduces `migration_plan` and `migrate`. Version 0.6.0 uses
 `plan_migration` and `apply_migration` with `expected_plan=plan["plan_id"]`.
 Those calls remain supported with a deprecation warning. The new planner
@@ -128,6 +130,35 @@ engine (`dictdiffer`) emits added/changed/removed events; the command
 builder turns them into dialect-specific DDL; the executor assembles
 and applies it. The JSON Schema of the contract is packaged as
 `structure-1.0.json`.
+
+## Optional Rust engine
+
+Python is the reference implementation and works without native bindings.
+To opt in, install a compatible `asqueel-migration-engine` 0.5.x wheel from
+the [Rust project](https://github.com/asqueel-org/asqueel-migration-rs)
+separately. The native package is not included in this release. Select it
+explicitly on each database that should use it.
+
+```python
+from asqueel_migration import database_for, migrate
+
+db = database_for("sqlite", {"dbname": "app.db"}, engine="rust")
+migrate(db, structure)
+```
+
+- The default engine is `"python"`. There is no automatic fallback: a missing
+  engine, or an engine that is not 0.5.x with the contract
+  `asqueel-migration/1`, raises `SqlMigrationError`.
+- `connection=` accepts a `sqlite3` or `psycopg` connection of the caller, for
+  SQLite and PostgreSQL. In a transaction of the caller the engine works in the
+  savepoint `asqueel_migration` and does not commit. It refuses a SQLite table
+  rebuild when foreign keys are on in that transaction.
+- The deprecated `plan_migration` and `apply_migration` are not available with
+  the Rust engine.
+- An error of the database driver raises the exception of the Python driver,
+  as with the Python engine: the same class, `str()` text (for PostgreSQL with
+  the `LINE` context of libpq), SQLSTATE or error number. An error of the
+  caller's connection raises the exception object of that connection.
 
 ## Execution safety and recovery
 

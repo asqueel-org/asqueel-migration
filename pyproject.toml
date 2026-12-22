@@ -47,7 +47,7 @@ dependencies = [
 
 [project.optional-dependencies]
 postgresql = [
-    "psycopg[binary]>=3.1.0",
+    "psycopg[binary]>=3.2.0",
 ]
 mysql = [
     "pymysql",
