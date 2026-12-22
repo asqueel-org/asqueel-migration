@@ -1,7 +1,7 @@
 # Release Asqueel Migration
 
 Distribution: `asqueel-migration`. Python package: `asqueel_migration`.
-Repository: `asqueel-org/asqueel-migration`. Release version: `0.6.1`.
+Repository: `asqueel-org/asqueel-migration`. Release version: `0.7.0`.
 The single version source is `src/asqueel_migration/__init__.py`; Hatch reads it
 for both wheel and source archive. See [CHANGELOG.md](CHANGELOG.md).
 The retained historical tags `v0.1.0` and `v0.1.1`
@@ -92,7 +92,21 @@ and skipped tests separately from successful checks.
 Ensure the UNIQUE changes and regression tests are tracked before tagging.
 Untracked files may enter a local build but are absent from a fresh CI checkout.
 
-The manual `publish.yml` workflow builds, validates and smoke-tests both artifacts;
+Use a successful PR or manual `publish.yml` run for the release. Verify that
+the printed Git tree matches the merged checkout and check both SHA-256
+digests independently. Create an annotated tag with these four lines in
+the message, replacing each placeholder with its verified value.
+
+```text
+Build-Run: <workflow run ID>
+Build-Tree: <full Git tree ID>
+whl-SHA256: <wheel SHA-256>
+tar.gz-SHA256: <source archive SHA-256>
+```
+
+The tag workflow fetches the two approved artifacts within seven days.
+It verifies the tree, hashes, package metadata and installed distributions.
+The workflow reuses these files without rebuilding them and
 it uploads to PyPI only when the selected ref is a matching `v*` version tag.
 Do not create the release tag until the publisher configuration and release
 contents have been reviewed. Uploaded PyPI files cannot be replaced in place.

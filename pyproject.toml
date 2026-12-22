@@ -47,7 +47,7 @@ dependencies = [
 
 [project.optional-dependencies]
 postgresql = [
-    "psycopg[binary]>=3.1.0",
+    "psycopg[binary]>=3.2.0",
 ]
 mysql = [
     "pymysql",
@@ -62,10 +62,6 @@ duckdb = [
 ]
 validation = [
     "jsonschema>=4.18",
-]
-# The Rust engine: database_for(..., engine="rust").
-rust = [
-    "asqueel-migration-engine>=0.5,<0.6",
 ]
 dev = [
     "pytest>=7.0",

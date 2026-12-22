@@ -60,7 +60,7 @@ def load_rust_engine():
     except ImportError as error:
         raise SqlMigrationError(
             f"engine='rust' needs the package {RUST_ENGINE_PACKAGE} {RUST_ENGINE_SERIES}.x; "
-            f"install it with: pip install 'asqueel-migration[rust]'") from error
+            "install a compatible engine wheel before selecting Rust") from error
     version = getattr(engine, '__version__', '')
     contract = getattr(engine, 'CONTRACT', '')
     if version.rsplit('.', 1)[0] != RUST_ENGINE_SERIES or contract != CONTRACT:
@@ -104,7 +104,13 @@ class SqliteSession:
 
     @_keep_error
     def query(self, sql, parameters):
-        rows = self.connection.execute(sql, json.loads(parameters)).fetchall()
+        cursor = self.connection.cursor()
+        try:
+            # The session contract expects positional rows even for mapping factories.
+            cursor.row_factory = None
+            rows = cursor.execute(sql, json.loads(parameters)).fetchall()
+        finally:
+            cursor.close()
         return json.dumps([[_encode(value) for value in row] for row in rows])
 
     @_keep_error
@@ -131,7 +137,7 @@ class PgSession:
     def query(self, sql, parameters):
         import psycopg
 
-        with psycopg.RawCursor(self.connection) as cursor:
+        with psycopg.RawCursor(self.connection, row_factory=psycopg.rows.tuple_row) as cursor:
             cursor.execute(sql, json.loads(parameters) or None)
             rows = cursor.fetchall() if cursor.description else []
         return json.dumps([[_encode(value) for value in row] for row in rows])

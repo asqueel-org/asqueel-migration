@@ -1,4 +1,5 @@
 """Selection of the migration engine: database_for(..., engine=...)."""
+import json
 import sqlite3
 import sys
 import types
@@ -13,7 +14,7 @@ from asqueel_migration import (
     migrate,
     migration_plan,
 )
-from asqueel_migration.engine import CONTRACT, RUST_ENGINE_SERIES
+from asqueel_migration.engine import CONTRACT, RUST_ENGINE_SERIES, PgSession, SqliteSession
 from asqueel_migration.exceptions import SqlMigrationError, SqlValidationError
 from asqueel_migration.service import StaleMigrationPlan
 
@@ -41,12 +42,12 @@ def test_unknown_engine_is_refused(tmp_path):
         database_for("sqlite", {"dbname": str(tmp_path / "x.db")}, engine="go")
 
 
-def test_missing_engine_gives_the_install_command(tmp_path, engine_module):
+def test_missing_engine_explains_the_required_wheel(tmp_path, engine_module):
     engine_module(None)
     with pytest.raises(SqlMigrationError) as raised:
         database_for("sqlite", {"dbname": str(tmp_path / "x.db")}, engine="rust")
     assert str(raised.value) == (f"engine='rust' needs the package asqueel-migration-engine {RUST_ENGINE_SERIES}.x; "
-                                 "install it with: pip install 'asqueel-migration[rust]'")
+                                 "install a compatible engine wheel before selecting Rust")
 
 
 @pytest.mark.parametrize("version, contract", [("0.4.9", CONTRACT), ("0.6.0", CONTRACT),
@@ -123,3 +124,24 @@ def test_driver_errors_become_the_exceptions_of_the_python_drivers(driver_error,
         assert error.sqlite_errorcode == 2067
     if module == "pymysql":
         assert error.sqlstate == "23000"
+
+
+def test_sqlite_session_preserves_caller_row_factory():
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.row_factory = lambda cursor, row: {"value": row[0]}
+        session = SqliteSession(connection)
+        assert json.loads(session.query("SELECT ? AS value", "[42]")) == [[42]]
+        assert connection.execute("SELECT 42 AS value").fetchone() == {"value": 42}
+    finally:
+        connection.close()
+
+
+@pytest.mark.postgresql
+def test_pg_session_preserves_caller_row_factory(pg_server):
+    import psycopg
+
+    with psycopg.connect(**pg_server, dbname="postgres", row_factory=psycopg.rows.dict_row) as connection:
+        session = PgSession(connection)
+        assert json.loads(session.query("SELECT $1::integer AS value", "[42]")) == [[42]]
+        assert connection.execute("SELECT 42 AS value").fetchone() == {"value": 42}

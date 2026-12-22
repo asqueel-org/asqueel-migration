@@ -54,6 +54,7 @@ The extra `rust` installs the Rust engine (see [Rust engine](#rust-engine)); `al
 
 ## Quickstart
 
+Version 0.7.0 adds explicit engine selection. Python remains the default.
 Version 0.6.1 introduces `migration_plan` and `migrate`. Version 0.6.0 uses
 `plan_migration` and `apply_migration` with `expected_plan=plan["plan_id"]`.
 Those calls remain supported with a deprecation warning. The new planner
@@ -130,17 +131,13 @@ builder turns them into dialect-specific DDL; the executor assembles
 and applies it. The JSON Schema of the contract is packaged as
 `structure-1.0.json`.
 
-## Rust engine
+## Optional Rust engine
 
-`database_for(..., engine="rust")` selects the Rust engine, the package
-`asqueel-migration-engine`. The engine is a translation of this package.
-`migration_plan` and `migrate` give the same plans, plan identifiers, SQL,
-results and exceptions. A plan from one engine is valid for the other when
-both use the same connection parameters.
-
-```bash
-pip install "asqueel-migration[rust]"
-```
+Python is the reference implementation and works without native bindings.
+To opt in, install a compatible `asqueel-migration-engine` 0.5.x wheel from
+the [Rust project](https://github.com/asqueel-org/asqueel-migration-rs)
+separately. The native package is not included in this release. Select it
+explicitly on each database that should use it.
 
 ```python
 from asqueel_migration import database_for, migrate
@@ -151,7 +148,7 @@ migrate(db, structure)
 
 - The default engine is `"python"`. There is no automatic fallback: a missing
   engine, or an engine that is not 0.5.x with the contract
-  `asqueel-migration/1`, gives a `SqlMigrationError` with the install command.
+  `asqueel-migration/1`, raises `SqlMigrationError`.
 - `connection=` accepts a `sqlite3` or `psycopg` connection of the caller, for
   SQLite and PostgreSQL. In a transaction of the caller the engine works in the
   savepoint `asqueel_migration` and does not commit. It refuses a SQLite table

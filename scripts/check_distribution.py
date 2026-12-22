@@ -7,7 +7,7 @@ import zipfile
 from email.parser import BytesParser
 from pathlib import Path
 
-REQUIRED = ('py.typed', 'schemas/structure-1.0.json', 'schemas/sql_model-1.0.xsd')
+REQUIRED = ('engine.py', 'py.typed', 'schemas/structure-1.0.json', 'schemas/sql_model-1.0.xsd')
 
 for filename in sys.argv[1:]:
     path = Path(filename)

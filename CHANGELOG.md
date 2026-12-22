@@ -6,6 +6,22 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-22
+
+### Added
+
+- Select the migration engine with `database_for(..., engine="python" | "rust")`.
+  Python remains the default. Rust requires a separately installed 0.5.x
+  engine wheel with contract `asqueel-migration/1`. Missing or incompatible
+  engines fail explicitly.
+- Use `migration_plan` and `migrate` with the Rust facade, including reviewed
+  plans and caller-owned SQLite and PostgreSQL connections. Preserve custom
+  row factories. The deprecated service pair remains Python-only.
+
+### Changed
+
+- The PostgreSQL extra requires psycopg 3.2 or newer for RawCursor support.
+
 ## [0.6.1] — 2026-12-20
 
 ### Added
