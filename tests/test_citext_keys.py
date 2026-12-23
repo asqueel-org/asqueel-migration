@@ -6,9 +6,9 @@ import pytest
 from asqueel_migration import (
     JsonStructureProducer,
     StructureValidator,
-    apply_migration,
     database_for,
-    plan_migration,
+    migrate,
+    migration_plan,
 )
 from asqueel_migration.exceptions import SqlMigrationError, SqlValidationError
 from asqueel_migration.structures import new_relation_item
@@ -66,7 +66,7 @@ def live(pg_server):
         try:
             with psycopg.connect(**pg_server, dbname=name, autocommit=True) as conn:
                 conn.execute('CREATE EXTENSION citext')
-                apply_migration(db, model())
+                migrate(db, model())
                 yield db, conn
         finally:
             db.closeConnection()
@@ -79,19 +79,19 @@ def test_physical_type_checked_before_plan_and_apply(live):
     target = model()
     attrs = target['root']['schemas']['app']['tables']['child']['attributes']
     conn.execute('ALTER TABLE app.child ALTER COLUMN code TYPE citext')
-    assert plan_migration(db, target)['empty']
+    assert migration_plan(db, target)['empty']
     attrs['relation_keys'] = ['code']
-    for action in (plan_migration, apply_migration):
+    for action in (migration_plan, migrate):
         with pytest.raises(SqlMigrationError, match=r'app.child.code: citext'):
             action(db, target, force=True)
     assert attrs['relation_keys'] == ['code']
     with pytest.raises(SqlMigrationError, match=r'app.child.code: citext'):
-        plan_migration(db, with_keys())
+        migration_plan(db, with_keys())
     conn.execute('ALTER TABLE app.child ALTER COLUMN code TYPE text')
-    assert plan_migration(db, target)['empty']
+    assert migration_plan(db, target)['empty']
     conn.execute('ALTER TABLE app.parent ALTER COLUMN code TYPE citext')
     with pytest.raises(SqlMigrationError, match=r'app.parent.code: citext'):
-        plan_migration(db, with_keys())
+        migration_plan(db, with_keys())
     conn.execute('ALTER TABLE app.parent ADD PRIMARY KEY (id,code)')
     with pytest.raises(SqlMigrationError, match=r'app.parent.code: citext'):
-        plan_migration(db, target, allow_removals=True)
+        migration_plan(db, target, allow_removals=True)
