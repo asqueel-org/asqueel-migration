@@ -102,6 +102,9 @@ class StructureValidator:
             raise SqlValidationError(self.errors)
         self.check_formal_schema(normalized)
         self.check_root(normalized['root'])
+        if not self.errors:
+            from .key_types import key_columns, key_errors
+            self.errors.extend(key_errors(normalized, key_columns(normalized)))
         if self.errors:
             raise SqlValidationError(self.errors)
         return normalized

@@ -295,6 +295,9 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
             schemas=self.application_schemas + self.tenant_schemas
         )
 
+        from .key_types import check_key_types
+        check_key_types(self.ormStructure, self.sqlStructure)
+
     def extractOrm(self):
         """Restore a fresh working copy of the caller-injected source.
 
