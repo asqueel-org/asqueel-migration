@@ -6,6 +6,14 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.2] — 2026-12-23
+
+### Fixed
+
+- Reject declared and physical PostgreSQL `citext` keys before planning DDL.
+  Check both ends of relations, including logical and virtual keys listed in
+  `relation_keys`. Descriptive columns remain supported.
+
 ## [0.7.1] — 2026-12-22
 
 ### Added

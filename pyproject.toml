@@ -47,7 +47,7 @@ dependencies = [
 
 [project.optional-dependencies]
 rust = [
-    "asqueel-migration-engine>=0.5.0,<0.6",
+    "asqueel-migration-engine>=0.5.1,<0.6",
 ]
 postgresql = [
     "psycopg[binary]>=3.2.0",

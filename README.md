@@ -134,13 +134,13 @@ and applies it. The JSON Schema of the contract is packaged as
 ## Optional Rust engine
 
 Python is the reference implementation and works without native bindings.
-To install the separate `asqueel-migration-engine` 0.5.x package alongside it, run
+To install the separate `asqueel-migration-engine` >=0.5.1,<0.6 package alongside it, run
 
 ```bash
 python -m pip install "asqueel-migration[rust]"
 ```
 
-The 0.5.0 wheels support CPython 3.10+ on Linux x86-64 (glibc 2.28+) and
+The 0.5.1 wheels support CPython 3.10+ on Linux x86-64 (glibc 2.28+) and
 macOS 11+ on Apple silicon. On other platforms use the Python installation.
 Select Rust explicitly on each database that should use it.
 
@@ -152,7 +152,7 @@ migrate(db, structure)
 ```
 
 - The default engine is `"python"`. There is no automatic fallback: a missing
-  engine, or an engine that is not 0.5.x with the contract
+  engine, or an engine that is not >=0.5.1,<0.6 with the contract
   `asqueel-migration/1`, raises `SqlMigrationError`.
 - `connection=` accepts a `sqlite3` or `psycopg` connection of the caller, for
   SQLite and PostgreSQL. In a transaction of the caller the engine works in the
