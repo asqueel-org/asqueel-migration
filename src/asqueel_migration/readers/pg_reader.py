@@ -314,6 +314,8 @@ class PgReader(BaseReader):
             }
             if col['sqldefault'] and col['sqldefault'].startswith('nextval('):
                 col['_pg_default'] = col.pop('sqldefault')
+            if data_type == 'citext':
+                col['sql_type'] = 'citext'
             dtype = col['dtype'] = PG_TYPES_DICT.get(col['dtype'], 'T')
             if dtype == 'N':
                 precision = col.pop('_pg_numeric_precision', None)

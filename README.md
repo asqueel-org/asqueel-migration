@@ -134,13 +134,13 @@ and applies it. The JSON Schema of the contract is packaged as
 ## Optional Rust engine
 
 Python is the reference implementation and works without native bindings.
-To install the separate `asqueel-migration-engine` 0.5.x package alongside it, run
+To install the separate `asqueel-migration-engine` >=0.5.1,<0.6 package alongside it, run
 
 ```bash
 python -m pip install "asqueel-migration[rust]"
 ```
 
-The 0.5.0 wheels support CPython 3.10+ on Linux x86-64 (glibc 2.28+) and
+The 0.5.1 wheels support CPython 3.10+ on Linux x86-64 (glibc 2.28+) and
 macOS 11+ on Apple silicon. On other platforms use the Python installation.
 Select Rust explicitly on each database that should use it.
 
@@ -152,7 +152,7 @@ migrate(db, structure)
 ```
 
 - The default engine is `"python"`. There is no automatic fallback: a missing
-  engine, or an engine that is not 0.5.x with the contract
+  engine, or an engine that is not >=0.5.1,<0.6 with the contract
   `asqueel-migration/1`, raises `SqlMigrationError`.
 - `connection=` accepts a `sqlite3` or `psycopg` connection of the caller, for
   SQLite and PostgreSQL. In a transaction of the caller the engine works in the
@@ -287,3 +287,17 @@ and [roadmap](https://github.com/asqueel-org/asqueel-migration/blob/main/roadmap
 
 Apache License 2.0 — Copyright Softwell S.r.l.
 See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+### PostgreSQL key types
+
+**`citext` is forbidden in primary keys and at either end of a relation,
+including virtual relations.** This applies to every component of a composite
+key, including nullable columns. Use `text` for the key. A descriptive column
+may still use PostgreSQL `citext`.
+
+Migration checks the live PostgreSQL type before planning any DDL, even
+when the application describes the column as `T`. The table attribute
+`relation_keys` lists physical column names used as logical or virtual keys
+without a foreign key constraint. This validation hint creates no constraint
+or index. A mismatch stops the migration, even with `force`. Review the
+application's equality rules and existing data before changing a physical type.
