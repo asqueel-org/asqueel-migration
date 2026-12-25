@@ -11,6 +11,8 @@ from asqueel_migration import (
     XmlStructureProducer,
     apply_migration,
     database_for,
+    migrate,
+    migration_plan,
     plan_migration,
     struct_to_xml,
 )
@@ -24,6 +26,18 @@ def model(size=None, indexes=None):
     return JsonStructureProducer({
         'db': 'example', 'extensions': ['vector'],
         'schemas': [{'name': 'app', 'tables': [{'name': 'items', 'columns': columns, 'indexes': indexes or []}]}]
+    }).get_json_struct()
+
+
+def direct_model(size, *, explicit=False, multiple=False, plain=False):
+    columns = [{'name': 'id', 'dtype': 'L'}]
+    if not plain:
+        columns.append({'name': 'embedding', 'dtype': 'VEC', 'size': size})
+    if multiple:
+        columns.append({'name': 'other', 'dtype': 'VEC'})
+    return JsonStructureProducer({
+        'db': 'example', 'extensions': ['vector'] if explicit else [],
+        'schemas': [{'name': 'app', 'tables': [{'name': 'items', 'columns': columns}]}],
     }).get_json_struct()
 
 
@@ -59,11 +73,12 @@ def test_invalid_dimension(bad):
         StructureValidator().validate(raw)
 
 
-def test_vector_unsupported_backend(tmp_path):
-    db = database_for('sqlite', {'dbname': str(tmp_path / 'test.sqlite')}, application_schemas=['app'])
+@pytest.mark.parametrize('backend', ['sqlite', 'duckdb', 'mysql', 'mssql'])
+def test_vector_unsupported_backend(tmp_path, backend):
+    db = database_for(backend, {'dbname': str(tmp_path / 'test.sqlite')}, application_schemas=['app'])
     try:
         with pytest.raises(SqlMigrationError, match='VEC'):
-            plan_migration(db, model('3'))
+            migration_plan(db, direct_model('3'))
     finally:
         db.closeConnection()
 
@@ -122,11 +137,13 @@ def test_incompatible_vector_dimensions_do_not_modify_data(database):
         assert conn.execute('SELECT vector_dims(embedding) FROM app.items ORDER BY 1').fetchall() == [(2,), (3,)]
 
 
-def test_create_extension_before_vector_table_without_live_server(monkeypatch):
+@pytest.mark.parametrize('explicit', [False, True])
+def test_create_extension_before_vector_table_without_live_server(monkeypatch, explicit):
     db = database_for('postgres', {'dbname': 'example'}, application_schemas=['app'])
     monkeypatch.setattr(db.adapter.reader, 'get_json_struct', lambda *args, **kwargs: {})
-    plan = plan_migration(db, model('1024'))
+    plan = migration_plan(db, direct_model('1024', explicit=explicit, multiple=True))
     sql = plan['sql']
+    assert sql.count('CREATE EXTENSION') == 1
     assert sql.index('CREATE DATABASE') < sql.index('CREATE EXTENSION IF NOT EXISTS "vector"')
     assert sql.index('CREATE EXTENSION') < sql.index('CREATE TABLE')
     assert '"embedding" vector(1024)' in sql
@@ -189,3 +206,60 @@ def test_vector_index_opclasses(database, method, options):
         else:
             assert actual['opclasses'] == {'embedding': opclass}
         assert actual['with_options'] == {k: str(v) for k, v in options.items()}
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize('size', ['3', None])
+@pytest.mark.parametrize('existing', [False, True])
+def test_infer_vector_extension(database, existing, size):
+    plain = direct_model(None, plain=True)
+    if existing:
+        initial = migration_plan(database, plain)
+        assert 'EXTENSION' not in initial['sql']
+        assert migrate(database, plain, expected_plan=initial)['verified']
+        database.adapter.execute('CREATE SCHEMA unrelated; CREATE TABLE unrelated.keep (id int)')
+
+    desired = direct_model(size)
+    plan = migration_plan(database, desired)
+    sql = plan['sql']
+    assert sql.count('CREATE EXTENSION') == 1
+    assert sql.index('CREATE EXTENSION IF NOT EXISTS "vector"') < sql.index(
+        'ADD COLUMN' if existing else 'CREATE TABLE')
+    assert 'unrelated' not in sql
+    assert migrate(database, desired, expected_plan=plan)['verified']
+    assert migration_plan(database, desired)['empty']
+    assert not desired['root']['extensions']
+    live = database.adapter.reader.get_json_struct(database.get_dbname(), schemas=['app'])
+    assert attrs(live) == ({'dtype': 'VEC', 'size': '3'} if size else {'dtype': 'VEC'})
+    removal = migration_plan(database, plain, allow_removals=True)
+    assert 'DROP EXTENSION' not in removal['sql']
+    assert 'unrelated' not in removal['sql']
+    assert 'DROP COLUMN' in removal['sql']
+    assert migrate(database, plain, allow_removals=True)['verified']
+    with database.adapter.connect() as conn:
+        assert conn.execute("SELECT 1 FROM pg_extension WHERE extname='vector'").fetchone()
+        if existing:
+            assert conn.execute("SELECT to_regclass('unrelated.keep')").fetchone()[0]
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize('explicit', [False, True])
+def test_vector_dependency_deduplicated(database, explicit):
+    desired = direct_model('3', explicit=explicit, multiple=True)
+    plan = migration_plan(database, desired)
+    assert plan['sql'].count('CREATE EXTENSION') == 1
+    assert migrate(database, desired, expected_plan=plan)['verified']
+    assert migration_plan(database, desired)['empty']
+    database.adapter.execute('ALTER TABLE app.items DROP COLUMN embedding')
+    repair = migration_plan(database, desired)
+    assert 'ADD COLUMN' in repair['sql']
+    assert 'EXTENSION' not in repair['sql']
+    assert migrate(database, desired, expected_plan=repair)['verified']
+    assert migration_plan(database, desired)['empty']
+
+
+def test_read_only_vector_does_not_require_extension(monkeypatch):
+    db = database_for('postgres', {'dbname': 'example'}, application_schemas=['app'],
+                      read_only_schemas=['app'])
+    monkeypatch.setattr(db.adapter.reader, 'get_json_struct', lambda *args, **kwargs: {})
+    assert 'EXTENSION' not in migration_plan(db, direct_model('3'))['sql']

@@ -116,7 +116,7 @@ from .diff_engine import DiffMixin
 from .exceptions import NonExistingDbException, SqlMigrationError
 from .executor import ExecutorMixin
 from .sqlite_conversion import conversion_plan
-from .structures import nested_defaultdict, unique_index_column
+from .structures import nested_defaultdict, new_extension_item, unique_index_column
 
 
 class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
@@ -134,8 +134,8 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
 
     Args:
         db: Database facade exposing an adapter and connection/schema settings.
-        extensions: Legacy comma-separated extension list. Desired extensions
-            must be supplied in the structure's ``root.extensions`` container.
+        extensions: Legacy comma-separated extension list. Explicit extensions
+            belong in ``root.extensions``. PostgreSQL VEC columns imply vector.
         ignore_constraint_name: If True, ignores differences in constraint
             names (default True).
         excludeReadOnly: If True, excludes read-only schemas from introspection
@@ -336,10 +336,14 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
         writer = self.db.adapter.writer
         for column in table.get('columns', {}).values():
             attributes = column['attributes']
-            if attributes.get('dtype') == 'VEC' and 'vector' not in caps:
-                raise SqlMigrationError(
-                    f"VEC is supported only by PostgreSQL: {tablepath}.{column['entity_name']}"
-                )
+            if attributes.get('dtype') == 'VEC':
+                if 'vector' not in caps:
+                    raise SqlMigrationError(
+                        f"VEC is supported only by PostgreSQL: {tablepath}.{column['entity_name']}"
+                    )
+                if 'extensions' in caps and table.get('schema_name') not in self.db.readOnlySchemas():
+                    extensions = self.ormStructure['root'].setdefault('extensions', {})
+                    extensions.setdefault('vector', new_extension_item('vector'))
             if not writer.TEXT_SIZE_STORED and attributes.get('dtype') in ('A', 'C', 'P', 'T', 'X', 'Z'):
                 # The dialect stores every text column as one type without length.
                 attributes['dtype'] = 'T'

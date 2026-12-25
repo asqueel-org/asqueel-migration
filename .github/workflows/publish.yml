@@ -15,6 +15,19 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    services:
+      vector:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+      plain:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5433:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -87,6 +100,26 @@ jobs:
           unset PYTHONPATH
           python -c "import asqueel_migration as m; print(m.__file__); assert 'site-packages' in m.__file__"
           python -m pytest -o addopts= -q -m 'not postgresql and not mysql and not mssql' tests/test_engine.py tests/test_service.py tests/test_conversion_plans.py
+      - name: Verify the installed wheel with PostgreSQL and Asqueel
+        env:
+          GNR_TEST_PG_PASSWORD: postgres
+        run: |
+          docker image inspect pgvector/pgvector:pg18 postgres:18-alpine --format '{{json .RepoDigests}}'
+          python -m pip install asqueel
+          python -m pip check
+          python -m pip list
+          cd "$RUNNER_TEMP/release-tests"
+          unset PYTHONPATH
+          python -I - <<'PYTHON'
+          import psycopg
+          import asqueel_migration as migration
+          print(migration.__version__, migration.__file__)
+          assert 'site-packages' in migration.__file__
+          with psycopg.connect(host='127.0.0.1', user='postgres', password='postgres') as conn:
+              print(conn.info.server_version)
+              print(conn.execute("SELECT default_version FROM pg_available_extensions WHERE name='vector'").fetchone())
+          PYTHON
+          python -m pytest -o addopts= -v tests/test_vec.py tests/test_capabilities.py scripts/check_pgvector.py
       - name: Peak disk usage in KiB
         if: always()
         run: awk 'NR==1 {b=$1} $1>p {p=$1} END{print "Peak used",p,"increase",p-b,"samples",NR}' "$RUNNER_TEMP/usage"
