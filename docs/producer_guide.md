@@ -489,7 +489,7 @@ dialect writer.
 
 Use an optional `opclasses` map alongside `columns` on an index. In the
 normalized model the same map lives in `attributes.opclasses`. For example,
-declare the `vector` extension and a `VEC` column with size `"1024"`, then add
+declare a `VEC` column with size `"1024"`, then add
 one of these indexes to the table:
 
 ```json
@@ -617,8 +617,14 @@ This also applies when `dtype` is inferred as `A` from `size`. Fixed-char
 and numeric sizes are preserved. Producers must use the canonical form
 when supplying the normalized contract directly.
 
-For PostgreSQL pgvector, include `"extensions": ["vector"]` at database
-level unless the extension is already installed. A column with
+Since 0.7.3 the Python engine infers the PostgreSQL `vector` extension from
+`VEC` columns, including in normalized input. If needed, it activates the
+extension before creating the table or adding the column. PostgreSQL must
+have pgvector available and the role must have permission to activate it.
+An explicit `"extensions": ["vector"]` is still valid. Removing the last
+`VEC` column leaves the extension installed.
+
+A column with
 `{"name": "embedding", "dtype": "VEC", "size": "1024"}` becomes
 `vector(1024)`. Omit `size` to allow different dimensions in one column.
 A dimension is an exact integer from 1 to 16000. Character range notation

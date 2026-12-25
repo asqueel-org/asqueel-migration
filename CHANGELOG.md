@@ -6,6 +6,15 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.3] — 2026-12-25
+
+### Fixed
+
+- Infer the PostgreSQL `vector` extension from `VEC` columns in the Python
+  migration engine, including direct model inputs (#56). Activate it once
+  before dependent DDL when needed. The server must have pgvector available
+  and the database role must be allowed to create the extension.
+
 ## [0.7.2] — 2026-12-23
 
 ### Fixed
