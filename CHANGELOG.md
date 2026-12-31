@@ -6,6 +6,20 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.4] — 2026-12-31
+
+### Fixed
+
+- Preserve the unique flag when reading SQLite indexes.
+- Match explicitly declared MySQL unique indexes by name and ordered
+  columns without counting the same object again as a constraint.
+- Avoid redundant index recreation after a successful migration or retry.
+
+### Changed
+
+- The optional `rust` extra requires `asqueel-migration-engine>=0.5.2,<0.6`
+  for the same index fixes. Python remains the default engine.
+
 ## [0.7.3] — 2026-12-25
 
 ### Fixed

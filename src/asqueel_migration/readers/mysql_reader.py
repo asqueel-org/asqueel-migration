@@ -336,6 +336,25 @@ class MysqlReader(BaseReader):
             }
         return constraints
 
+    def _match_unique_indexes(self, desired, constraints, indexes):
+        # MySQL records CREATE UNIQUE INDEX as a constraint too. Only
+        # reclassify the matching explicit declaration. Keep the actual
+        # sort directions for the ordinary index diff.
+        schemas = desired.get('root', {}).get('schemas', {})
+        for key, actual in indexes.items():
+            schema, table = key
+            target = schemas.get(schema, {}).get('tables', {}).get(table, {})
+            unique = constraints.get(key, {}).get('UNIQUE', {})
+            for item in target.get('indexes', {}).values():
+                attrs = item['attributes']
+                name = attrs.get('index_name')
+                index = actual.get(name)
+                if (attrs.get('unique') and name in unique and index and index['unique']
+                        and index.get('constraint_type') == 'UNIQUE'
+                        and list(attrs['columns']) == list(index['columns'])):
+                    del unique[name]
+                    index['constraint_type'] = None
+
     def fetch_indexes(self, schemas):
         indexes = defaultdict(dict)
         for row in self._fetch(INDEXES_SQL, (list(schemas),)):

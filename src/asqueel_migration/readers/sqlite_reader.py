@@ -489,7 +489,7 @@ class SqliteReader(BaseReader):
                     else:
                         constraint_type = None
                     indexes[table_key][index_name] = {
-                        "unique": False,
+                        "unique": bool(unique),
                         "columns": columns,
                         "constraint_type": constraint_type,
                         "where": self._index_where(master.get(index_name)),

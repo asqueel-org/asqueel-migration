@@ -57,7 +57,7 @@ class BaseReader(ABC):
         self.column_unique_objects = {}
         self.column_unique_indexes = {}
 
-    def get_json_struct(self, dbname, schemas=None):
+    def get_json_struct(self, dbname, schemas=None, *, desired=None):
         """Read the database structure and return the normalized JSON.
 
         Returns ``{}`` if the database does not exist; a
@@ -84,9 +84,15 @@ class BaseReader(ABC):
             return {}
         finally:
             self.close()
+        if desired and 'indexes' in fetched:
+            self._match_unique_indexes(desired, fetched['constraints'], fetched['indexes'])
         for key, data in fetched.items():
             getattr(self, f'process_{key}')(data, schemas=schemas)
         return self.json_structure
+
+    def _match_unique_indexes(self, desired, constraints, indexes):
+        """Resolve catalogs that report the same UNIQUE object in both collections."""
+        return None
 
     # -- Per-dialect hooks ----------------------------------------------------
 
