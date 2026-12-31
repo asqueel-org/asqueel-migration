@@ -422,7 +422,7 @@ class SqlMigrator(DiffMixin, CommandBuilderMixin, ExecutorMixin):
             schemas: List of schemas to inspect.
         """
         reader = self._conversion_reader or self.db.adapter.reader
-        self.sqlStructure = reader.get_json_struct(self.db.get_dbname(), schemas=schemas)
+        self.sqlStructure = reader.get_json_struct(self.db.get_dbname(), schemas=schemas, desired=self.ormStructure)
         self.column_unique_objects = copy.deepcopy(reader.column_unique_objects)
         self._match_explicit_unique_indexes(reader)
         if getattr(reader, 'index_opclasses', None):

@@ -127,3 +127,21 @@ def test_duckdb_table_removal_drops_the_serial_sequence(tmp_path):
         assert db.execute('SELECT sequence_name FROM duckdb_sequences()').fetchall() == []
     finally:
         db.closeConnection()
+
+
+@pytest.mark.parametrize('columns', [['units'], ['units', 'batch']])
+def test_explicit_unique_index_converges(backend_db, columns):
+    """The same physical UNIQUE must not be dropped and recreated on every plan."""
+    from asqueel_migration import migrate, migration_plan
+
+    table = {'name': 'inventory', 'pkey': 'id',
+             'columns': [{'name': name, 'dtype': 'I'} for name in ('id', 'units', 'batch')],
+             'indexes': [{'name': 'uq_units', 'columns': columns, 'unique': True}]}
+    desired = JsonStructureProducer({'db': 'demo', 'schemas': [
+        {'name': 'alfa', 'tables': [table]}]}).get_json_struct()
+    plan = migration_plan(backend_db, desired)
+    assert 'CREATE UNIQUE INDEX' in plan['sql']
+    assert migrate(backend_db, desired, expected_plan=plan)['verified']
+    for allow in (False, True):
+        follow = migration_plan(backend_db, desired, allow_removals=allow)
+        assert follow['empty'] and not follow['skipped'] and not follow['sql'].strip()
