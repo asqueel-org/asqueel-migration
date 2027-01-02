@@ -19,6 +19,7 @@ from asqueel_migration import (
     UnsupportedMigration,
     apply_migration,
     migrate,
+    migration_plan,
     plan_migration,
 )
 from asqueel_migration.exceptions import MigrationExecutionError, SqlValidationError
@@ -418,3 +419,13 @@ def test_changed_column_keeps_conversion_rechecks(existing_database, monkeypatch
     assert reads.call_count == 3
     assert result['verified']
     assert db.execute('SELECT value FROM alfa.items').fetchone()[0] == 42
+
+
+def test_calendar_requires_native_engine_before_creating_database(tmp_path):
+    path = tmp_path / 'calendar.sqlite'
+    db = SqliteDatabase({'dbname': str(path)}, application_schemas=['alfa'])
+    desired = structure()
+    desired['root']['days'] = {'start_year': 1900, 'end_year': 2200}
+    with pytest.raises(UnsupportedMigration, match='days requires the Rust migration engine'):
+        migration_plan(db, desired)
+    assert not path.exists()

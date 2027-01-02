@@ -46,7 +46,8 @@ def test_rust_extra_matches_the_supported_engine_series():
                        for dep in dependencies)
     assert "0.5.0" not in engine.specifier
     assert "0.5.1" not in engine.specifier
-    assert f"{RUST_ENGINE_SERIES}.2" in engine.specifier
+    assert "0.5.2" not in engine.specifier
+    assert f"{RUST_ENGINE_SERIES}.3" in engine.specifier
     assert f"{RUST_ENGINE_SERIES}.99" in engine.specifier
     assert "0.4.9" not in engine.specifier
     assert "0.6.0" not in engine.specifier
@@ -65,22 +66,23 @@ def test_missing_engine_explains_the_required_wheel(tmp_path, engine_module):
     engine_module(None)
     with pytest.raises(SqlMigrationError) as raised:
         database_for("sqlite", {"dbname": str(tmp_path / "x.db")}, engine="rust")
-    assert str(raised.value) == (f"engine='rust' needs the package asqueel-migration-engine >={RUST_ENGINE_SERIES}.2,<0.6; "
+    assert str(raised.value) == (f"engine='rust' needs the package asqueel-migration-engine >={RUST_ENGINE_SERIES}.3,<0.6; "
                                  "run python -m pip install 'asqueel-migration[rust]'")
 
 
-@pytest.mark.parametrize("version, contract", [("0.5.0", CONTRACT), ("0.5.1", CONTRACT), ("0.4.9", CONTRACT), ("0.6.0", CONTRACT),
-                                               (f"{RUST_ENGINE_SERIES}.2", "asqueel-migration/2")])
+@pytest.mark.parametrize("version, contract", [("0.5.0", CONTRACT), ("0.5.1", CONTRACT), ("0.5.2", CONTRACT),
+                                               ("0.4.9", CONTRACT), ("0.6.0", CONTRACT),
+                                               (f"{RUST_ENGINE_SERIES}.3", "asqueel-migration/2")])
 def test_incompatible_engine_is_refused(tmp_path, engine_module, version, contract):
     engine_module(types.SimpleNamespace(__version__=version, CONTRACT=contract, run=None))
     with pytest.raises(SqlMigrationError) as raised:
         database_for("sqlite", {"dbname": str(tmp_path / "x.db")}, engine="rust")
     assert str(raised.value) == (f"asqueel-migration-engine {version} (contract {contract}) does not match: "
-                                 f"asqueel-migration needs >={RUST_ENGINE_SERIES}.2,<0.6 with contract {CONTRACT}")
+                                 f"asqueel-migration needs >={RUST_ENGINE_SERIES}.3,<0.6 with contract {CONTRACT}")
 
 
 def test_caller_connection_only_for_sqlite_and_postgres(engine_module):
-    engine_module(types.SimpleNamespace(__version__=f"{RUST_ENGINE_SERIES}.2", CONTRACT=CONTRACT, run=None))
+    engine_module(types.SimpleNamespace(__version__=f"{RUST_ENGINE_SERIES}.3", CONTRACT=CONTRACT, run=None))
     with pytest.raises(SqlMigrationError, match="^Only SQLite and PostgreSQL migrate through a caller connection"):
         database_for("duckdb", {"dbname": "x.duckdb"}, engine="rust", connection=object())
 
@@ -88,7 +90,7 @@ def test_caller_connection_only_for_sqlite_and_postgres(engine_module):
 def test_deprecated_services_are_refused_on_the_rust_engine(engine_module, tmp_path):
     from asqueel_migration import apply_migration, plan_migration
 
-    engine_module(types.SimpleNamespace(__version__=f"{RUST_ENGINE_SERIES}.2", CONTRACT=CONTRACT, run=None))
+    engine_module(types.SimpleNamespace(__version__=f"{RUST_ENGINE_SERIES}.3", CONTRACT=CONTRACT, run=None))
     db = database_for("sqlite", {"dbname": str(tmp_path / "x.db")}, engine="rust")
     with pytest.raises(SqlMigrationError, match="plan_migration is not available with engine='rust'"):
         plan_migration(db, structure())
@@ -197,7 +199,7 @@ def test_engine_service_contract_and_reviewed_plan(engine_module):
         calls.append(request)
         return json.dumps({"ok": True, "result": {"catalog": {"tables": []}, "plan_id": "reviewed"}})
 
-    engine_module(types.SimpleNamespace(__version__="0.5.2", CONTRACT=CONTRACT, run=run))
+    engine_module(types.SimpleNamespace(__version__="0.5.3", CONTRACT=CONTRACT, run=run))
     with pytest.raises(SqlMigrationError, match="dbname"):
         database_for("sqlite", {}, engine="rust")
     db = database_for("sqlite", {"dbname": "example.db"}, engine="rust", application_schemas=["main"],
@@ -236,7 +238,7 @@ def test_caller_driver_error_and_transaction_are_preserved(engine_module):
         }
         return json.dumps({"ok": False, "error": error})
 
-    engine_module(types.SimpleNamespace(__version__="0.5.2", CONTRACT=CONTRACT, run=run))
+    engine_module(types.SimpleNamespace(__version__="0.5.3", CONTRACT=CONTRACT, run=run))
     conn = sqlite3.connect(":memory:")
     try:
         conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY)")

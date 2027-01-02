@@ -6,6 +6,16 @@ All notable changes to asqueel-migration are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.5] — 2027-01-02
+
+### Added
+
+- Accept the optional `root.days` calendar definition. The Rust engine
+  plans and fills missing dates. The Python engine rejects calendar
+  requests explicitly before applying changes.
+- Require asqueel-migration-engine 0.5.3 or later in the 0.5 series for
+  the optional Rust extra.
+
 ## [0.7.4] — 2026-12-31
 
 ### Fixed
