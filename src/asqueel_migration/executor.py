@@ -86,6 +86,9 @@ class ExecutorMixin:
         Returns:
             str: All SQL commands concatenated with newlines.
         """
+        if 'days' in self.ormStructure.get('root', {}):
+            from .service import UnsupportedMigration
+            raise UnsupportedMigration('days requires the Rust migration engine')
         if 'db' not in self.commands:
             self.prepareMigrationCommands()
         commands = self.commands

@@ -59,15 +59,15 @@ def load_rust_engine():
         engine = importlib.import_module('asqueel_migration_engine')
     except ImportError as error:
         raise SqlMigrationError(
-            f"engine='rust' needs the package {RUST_ENGINE_PACKAGE} >={RUST_ENGINE_SERIES}.2,<0.6; "
+            f"engine='rust' needs the package {RUST_ENGINE_PACKAGE} >={RUST_ENGINE_SERIES}.3,<0.6; "
             "run python -m pip install 'asqueel-migration[rust]'") from error
     version = getattr(engine, '__version__', '')
     contract = getattr(engine, 'CONTRACT', '')
     series, _, patch = version.rpartition('.')
-    if series != RUST_ENGINE_SERIES or not patch.isdecimal() or int(patch) < 2 or contract != CONTRACT:
+    if series != RUST_ENGINE_SERIES or not patch.isdecimal() or int(patch) < 3 or contract != CONTRACT:
         raise SqlMigrationError(
             f'{RUST_ENGINE_PACKAGE} {version} (contract {contract}) does not match: '
-            f'asqueel-migration needs >={RUST_ENGINE_SERIES}.2,<0.6 with contract {CONTRACT}')
+            f'asqueel-migration needs >={RUST_ENGINE_SERIES}.3,<0.6 with contract {CONTRACT}')
     return engine
 
 
